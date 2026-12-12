@@ -1,3 +1,9 @@
+# v2.2.1 - Remove feed
+
+## Fixed
+
+- On Windows and macOS, the Remove feed button in Podcasts and RSS feeds now removes the selected feed and saves the updated list. The button previously did nothing.
+
 # v2.2.0 - My YouTube
 
 ## Added

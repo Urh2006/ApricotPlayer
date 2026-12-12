@@ -383,6 +383,17 @@ try {
     [void](Wait-Until {
         (Get-MsaaElement $List).Name -eq "Podcasts and RSS feeds"
     } 5 "Escape from podcast categories did not return to RSS feeds")
+    $Remove = [ApricotPodcastsUiNative]::GetDlgItem($Window, $ID_REMOVE)
+    [void][ApricotPodcastsUiNative]::SendMessageW($Remove, 0x00F5, [IntPtr]::Zero, [IntPtr]::Zero) # BM_CLICK
+    [void](Wait-Until {
+        $Rows = @(Get-ListStrings $List)
+        $Rows.Count -eq 1 -and $Rows[0] -eq "No podcast or RSS feeds."
+    } 5 "Remove feed did not clear the last podcast")
+    if ((Get-Content -Raw (Join-Path $Data "rss_feeds.json")) -notmatch '^\s*\[\s*\]\s*$') {
+        throw "Remove feed did not save an empty library"
+    }
+    Write-Output "PODCAST_REMOVE_FEED=PASS"
+
     Send-Key (Get-FocusedHandle $Window) $VK_ESCAPE
     $ReturnedItems = @(Get-ListStrings $List)
     if (-not ($ReturnedItems -match "^Podcasts and RSS feeds")) {

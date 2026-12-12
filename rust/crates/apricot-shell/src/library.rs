@@ -234,6 +234,10 @@ impl Shell {
                 self.remove_selected_user_playlist_item(ui);
                 return;
             }
+            View::RssFeeds => {
+                self.remove_selected_rss_feed(ui);
+                return;
+            }
             View::Subscriptions | View::NotificationCenter => {
                 self.remove_selected_subscription_row(ui);
                 return;
