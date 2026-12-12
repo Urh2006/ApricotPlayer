@@ -952,6 +952,45 @@ mod podcasts {
     }
 
     #[test]
+    fn remove_feed_button_removes_only_the_selected_visible_feed() {
+        let mut shell = super::keyboard::shell();
+        let mut ui = Ui::default();
+        let root = tempfile::tempdir().unwrap();
+        let archive = apricot_storage::RssFeedFile::new(root.path().join("rss_feeds.json"));
+        let legacy = apricot_storage::RssFeedFile::new(root.path().join("legacy/rss_feeds.json"));
+        shell
+            .application
+            .configure_rss_feeds(archive.clone(), &legacy);
+        for (title, category) in [("Alpha", "Music"), ("Beta", "News"), ("Gamma", "News")] {
+            let mut feed = apricot_app::RssFeed::new(
+                title,
+                format!("https://example.com/{title}.xml"),
+                "",
+                vec![],
+                1.0,
+            );
+            feed.category = category.to_owned();
+            shell.application.add_rss_feed(feed).unwrap();
+        }
+        shell.activate_action(&mut ui, "open_podcasts_rss");
+        shell.application.set_rss_category_filter("News");
+        shell.refresh_rss_feeds(&mut ui, true, None);
+        assert_eq!(shell.application.visible_rss_feed_indices(), [1, 2]);
+        ui.selected = Some(0);
+        shell.activate_screen_button(&mut ui, "collection_remove");
+        let feeds = shell.application.rss_feeds();
+        assert_eq!(feeds.len(), 2);
+        assert_eq!(feeds[0].title, "Alpha");
+        assert_eq!(feeds[1].title, "Gamma");
+        assert_eq!(archive.load().unwrap(), feeds);
+        let screen = ui.screens.last().unwrap();
+        assert_eq!(screen.rows.len(), 1);
+        assert!(screen.rows[0].starts_with("Gamma | "));
+        assert_eq!(screen.selected, Some(0));
+        assert!(screen.focus_list);
+    }
+
+    #[test]
     fn a_feed_opens_its_episodes_marks_them_played_and_goes_back() {
         let mut shell = super::keyboard::shell();
         let mut ui = Ui::default();

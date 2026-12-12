@@ -15096,6 +15096,7 @@ unsafe fn remove_selected_collection_item(window: HWND) {
         }
         MainView::NotificationCenter => remove_notification_at(window, index),
         MainView::Subscriptions => remove_selected_subscription(window),
+        MainView::RssFeeds => remove_selected_rss_feed(window),
         MainView::UserPlaylists => remove_selected_user_playlist(window),
         MainView::UserPlaylistItems => remove_selected_user_playlist_item(window),
         _ => {}
