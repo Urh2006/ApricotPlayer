@@ -1,5 +1,6 @@
-//! Google Drive transport. Only the application's private state and marked
-//! backup files inside its own folder are eligible for reads and writes.
+//! Google Drive transport. Only the application's private state and the
+//! backup files it marked (and, with `drive.file`, created itself) are
+//! eligible for reads and writes.
 use crate::Error;
 use reqwest::blocking::{Client, RequestBuilder};
 use serde::Deserialize;
@@ -31,6 +32,9 @@ pub struct Revision {
     pub id: String,
     pub etag: String,
     pub bytes: Vec<u8>,
+    /// Newer copies of the state file, deleted because two devices created
+    /// one at the same moment; a device that wrote one merges into this.
+    pub superseded: Vec<String>,
 }
 pub trait Repository {
     /// # Errors
@@ -233,16 +237,26 @@ impl Drive {
 
 impl Repository for Drive {
     fn read(&self) -> Result<Option<Revision>, Error> {
-        let Some(file) = self.state()? else {
+        let mut states = self.states()?.into_iter();
+        let Some(file) = states.next() else {
             return Ok(None);
         };
+        let superseded = states
+            .filter(|newer| self.delete(&newer.id).is_ok())
+            .map(|newer| newer.id)
+            .collect();
         let id = file.id;
         let etag = self.etag(&id)?;
         let bytes = self.download(&id)?;
         if etag != self.etag(&id)? {
             return Err(Error::Concurrent);
         }
-        Ok(Some(Revision { id, etag, bytes }))
+        Ok(Some(Revision {
+            id,
+            etag,
+            bytes,
+            superseded,
+        }))
     }
     fn publish(&self, revision: Option<&Revision>, data: Vec<u8>) -> Result<String, Error> {
         if data.len() as u64 > MAX {

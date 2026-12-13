@@ -398,24 +398,6 @@ impl Profile {
                 }
             }
         }
-        // A missing station file or section is not a list of deletions:
-        // what was synced from it stays as it was.
-        for part in absent {
-            let (Some(previous), Some(out)) = (
-                base.get(&part.category),
-                profile.portable.get_mut(&part.category),
-            ) else {
-                continue;
-            };
-            let prefix = format!("{}:", part.section);
-            for (id, record) in previous {
-                if let Some(value) = &record.value
-                    && id.starts_with(&prefix)
-                {
-                    out.entry(id.clone()).or_insert_with(|| value.clone());
-                }
-            }
-        }
         for (&cat, values) in &profile.portable {
             let at = stamps
                 .get(&cat)
@@ -423,6 +405,20 @@ impl Profile {
                 .filter(|&s| s > i64::MIN)
                 .unwrap_or(at);
             let previous = base.get(&cat).cloned().unwrap_or_default();
+            // A missing station file or section is not a list of
+            // deletions: what was synced from it stays, and the next write
+            // puts it back on disk.
+            let mut values = values.clone();
+            for part in absent.iter().filter(|p| p.category == cat) {
+                let prefix = format!("{}:", part.section);
+                for (id, record) in &previous {
+                    if let Some(value) = &record.value
+                        && id.starts_with(&prefix)
+                    {
+                        values.entry(id.clone()).or_insert_with(|| value.clone());
+                    }
+                }
+            }
             if previous.values().any(|r| r.value.is_some())
                 && parts().iter().any(|p| {
                     p.category == cat
@@ -434,7 +430,7 @@ impl Profile {
             }
             profile
                 .snapshot
-                .insert(cat, observe(&previous, values.clone(), device, at));
+                .insert(cat, observe(&previous, values, device, at));
         }
         Ok(profile)
     }

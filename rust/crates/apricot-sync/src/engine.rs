@@ -102,13 +102,16 @@ fn decode(
         Ok((serde_json::from_slice(&data)?, None))
     }
 }
-/// A backup may predate a password change or the encryption setting: it
-/// opens with the current data key, or with the password or recovery key
-/// that was in use when it was made.
+/// A backup may predate a key change or the encryption setting: it opens
+/// with the current data key, the current password, or the password or
+/// recovery key that was in use when it was made. An unencrypted backup is
+/// restored into encrypted sync only once the user confirmed it.
 fn decode_backup(
     bytes: &[u8],
     current: Option<&Vault>,
-    earlier: Option<&str>,
+    key: &BackupKey,
+    password: &str,
+    recovery: bool,
 ) -> Result<Cloud, Error> {
     let envelope: Envelope = serde_json::from_slice(bytes)?;
     if envelope.version != 1 {
@@ -116,6 +119,9 @@ fn decode_backup(
     }
     let data = B64.decode(envelope.data).map_err(|_| Error::Invalid)?;
     let Some(header) = envelope.header else {
+        if current.is_some() && !matches!(key, BackupKey::Unencrypted) {
+            return Err(Error::Unencrypted);
+        }
         return Ok(serde_json::from_slice(&data)?);
     };
     if let Some(plain) =
@@ -123,11 +129,23 @@ fn decode_backup(
     {
         return Ok(serde_json::from_slice(&plain)?);
     }
-    let secret = earlier.filter(|s| !s.is_empty()).ok_or(Error::Locked)?;
-    let vault = header
-        .unlock(secret)
-        .or_else(|_| header.recover(secret))
-        .map_err(|_| Error::Locked)?;
+    let mut tries: Vec<(&str, bool)> = vec![];
+    if let BackupKey::Earlier(secret) = key {
+        tries.extend([(secret.trim(), true), (secret.as_str(), false)]);
+    }
+    if !password.is_empty() {
+        tries.push((password, recovery));
+    }
+    let vault = tries
+        .into_iter()
+        .find_map(|(secret, as_recovery)| {
+            if as_recovery {
+                header.recover(secret).ok()
+            } else {
+                header.unlock(secret).ok()
+            }
+        })
+        .ok_or(Error::BackupLocked)?;
     Ok(serde_json::from_slice(&vault.decrypt(BACKUP, &data)?)?)
 }
 
@@ -286,7 +304,9 @@ impl State {
         }
         let revision = drive.read()?;
         if let Some(id) = &self.remote_id
-            && revision.as_ref().is_none_or(|r| &r.id != id)
+            && revision
+                .as_ref()
+                .is_none_or(|r| &r.id != id && !r.superseded.contains(id))
         {
             return Err(Error::Replaced);
         }
@@ -308,6 +328,14 @@ impl State {
             let vault = self.new_vault(password)?;
             (Cloud::default(), vault)
         };
+        // A recovery key kept from before another device made a new key no
+        // longer opens anything: never show it again.
+        if let (Some(code), Some(v)) = (&self.code, &vault)
+            && secret(code).is_ok_and(|code| v.header().recover(&code).is_err())
+        {
+            forget_protected(code);
+            self.code = None;
+        }
         let existing = cloud.devices.get(&self.device);
         if cloud.revoked.contains(&self.device) {
             return Err(Error::Untrusted);
@@ -370,11 +398,13 @@ impl State {
             )
             .map_err(|_| Error::Local)?;
         }
-        if let Job::Restore(id, selected, earlier) = &job {
+        if let Job::Restore(id, selected, key) = &job {
             let backup = decode_backup(
                 &drive.read_copy(id)?,
                 vault.as_ref(),
-                earlier.as_deref().map(String::as_str),
+                key,
+                password,
+                self.recovery,
             )?;
             let restore = backup
                 .data
@@ -415,16 +445,9 @@ impl State {
                     cloud.revoked.insert(id.clone());
                 }
                 let encrypt = !new_password.is_empty();
-                // A new password keeps the data key, so the recovery key
-                // and earlier backups stay valid. Removing a device or
-                // switching encryption on makes a new key, which the
-                // removed device never learns.
-                let renewed = match &vault {
-                    Some(current) if encrypt && remove.is_none() => {
-                        Some(current.rewrap(new_password)?)
-                    }
-                    _ => None,
-                };
+                // Every change makes a new data key and recovery key, so a
+                // leaked old password or a removed device opens nothing new.
+                // Earlier backups open with the password of then.
                 self.prefs.encrypt = encrypt;
                 self.password = if encrypt {
                     protect(new_password)?
@@ -432,12 +455,8 @@ impl State {
                     String::new()
                 };
                 self.recovery = false;
-                vault = if let Some(renewed) = renewed {
-                    Some(renewed)
-                } else {
-                    self.code = None;
-                    self.new_vault(new_password)?
-                };
+                self.code = None;
+                vault = self.new_vault(new_password)?;
                 dirty = true;
             }
             Job::Resolve(index, decision) => {
@@ -631,6 +650,15 @@ pub enum Decision {
     Remote,
     Both,
 }
+/// How a backup opens.
+pub enum BackupKey {
+    /// With the current key or password.
+    Current,
+    /// Also with the password or recovery key in use when it was made.
+    Earlier(Zeroizing<String>),
+    /// Unencrypted, and the user confirmed restoring it anyway.
+    Unencrypted,
+}
 pub enum Job {
     Connect {
         message: String,
@@ -639,9 +667,8 @@ pub enum Job {
     Sync,
     Backup,
     List,
-    /// A backup, the categories to restore and, for a backup made before
-    /// the key changed, the password or recovery key in use then.
-    Restore(String, BTreeSet<Category>, Option<Zeroizing<String>>),
+    /// A backup, the categories to restore and how to open the backup.
+    Restore(String, BTreeSet<Category>, BackupKey),
     Approve(String),
     Rekey {
         remove: Option<String>,
@@ -716,13 +743,20 @@ impl Outcome {
             state.last = rollback.last;
             state.conflicts = rollback.conflicts;
             state.log(&error.to_string());
-            let state = state.save(root).ok().map(|()| Box::new(state));
-            return Err(Failed { error, state });
+            // Even unsaved, the state in memory keeps what Google Drive has.
+            let _ = state.save(root);
+            return Err(Failed {
+                error,
+                state: Some(Box::new(state)),
+            });
         }
         state.log(self.message);
-        state
-            .save(root)
-            .map_err(|error| Failed { error, state: None })?;
+        if let Err(error) = state.save(root) {
+            return Err(Failed {
+                error,
+                state: Some(Box::new(state)),
+            });
+        }
         Ok(state)
     }
 }
@@ -753,6 +787,7 @@ mod tests {
                     id: id.clone(),
                     etag: tag.to_string(),
                     bytes: bytes.clone(),
+                    superseded: vec![],
                 }))
         }
         fn publish(&self, revision: Option<&Revision>, data: Vec<u8>) -> Result<String, Error> {
@@ -896,7 +931,11 @@ mod tests {
             .execute(
                 root,
                 &drive,
-                &Job::Restore(copy, BTreeSet::from([Category::Favorites]), None),
+                &Job::Restore(
+                    copy,
+                    BTreeSet::from([Category::Favorites]),
+                    BackupKey::Current,
+                ),
                 "",
             )
             .unwrap();
@@ -958,7 +997,11 @@ mod tests {
             state,
             root,
             &drive,
-            &Job::Restore(manual, BTreeSet::from([Category::Favorites]), None),
+            &Job::Restore(
+                manual,
+                BTreeSet::from([Category::Favorites]),
+                BackupKey::Current,
+            ),
         );
         assert_eq!(message, "drive_restored");
         assert_eq!(favorites(root), BTreeSet::from(["kept".into()]));
@@ -1087,6 +1130,11 @@ mod tests {
         );
         fs::remove_file(a_root.join("radio.json")).unwrap();
         let _ = run(a, a_root, &drive, &Job::Sync);
+        // The device without the file gets it back from the synced data.
+        assert_eq!(
+            read_json(a_root, "radio.json")["favorites"][0]["name"],
+            "Radio"
+        );
         let _ = run(b, b_root, &drive, &Job::Sync);
         assert_eq!(
             read_json(b_root, "radio.json")["favorites"][0]["name"],
@@ -1094,84 +1142,100 @@ mod tests {
         );
     }
 
-    /// A new password, an encryption switch and a file written meanwhile.
+    /// A new password, encryption off and on, and a file written while the
+    /// new password reached Google Drive.
     #[cfg(windows)]
     #[test]
     fn backups_and_a_new_password_survive_key_changes() {
-        let root = tempfile::tempdir().unwrap();
-        let root = root.path();
+        let (a_root, b_root) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (a_root, b_root) = (a_root.path(), b_root.path());
         let drive = Fake::default();
-        let mut state = device("Windows");
-        state.prefs.encrypt = true;
-        write_favorites(root, &["first"]);
-        let state = state
-            .execute(root, &drive, &Job::Sync, "the first password")
-            .unwrap()
-            .commit(root)
-            .unwrap();
-        let code = state.recovery_code().unwrap();
-        let state = state
-            .execute(root, &drive, &Job::Backup, "the first password")
-            .unwrap()
-            .commit(root)
-            .unwrap();
-        let backup = state.backups.iter().find(|b| b.manual).unwrap().id.clone();
-        // A new password keeps the key: the backup and the recovery key
-        // still open, and nothing new needs showing.
+        let go = |state: State, root: &Path, job: &Job, password: &str| {
+            state
+                .execute(root, &drive, job, password)
+                .unwrap()
+                .commit(root)
+                .unwrap()
+        };
+        let encrypted = |name: &str| {
+            let mut state = device(name);
+            state.prefs.encrypt = true;
+            state
+        };
+        let (one, two) = ("the first password", "the second password");
+        write_favorites(a_root, &["first"]);
+        write_favorites(b_root, &["b"]);
+        let a = go(encrypted("Windows"), a_root, &Job::Sync, one);
+        let code = a.recovery_code().unwrap();
+        let a = go(a, a_root, &Job::Backup, one);
+        let backup = a.backups.iter().find(|b| b.manual).unwrap().id.clone();
+        let b = go(encrypted("Mac"), b_root, &Job::Sync, one);
+        let a = go(a, a_root, &Job::Approve(b.device.clone()), one);
+        let _ = go(b, b_root, &Job::Sync, one);
+
+        // The new password reaches Drive with B's favorite to write here;
+        // a file written meanwhile stops the write but not the password.
         let rekey = Job::Rekey {
             remove: None,
-            new_password: Zeroizing::new("the second password".into()),
+            new_password: Zeroizing::new(two.into()),
         };
-        let state = state
-            .execute(root, &drive, &rekey, "the first password")
-            .unwrap()
-            .commit(root)
-            .unwrap();
-        assert_eq!(&*state.recovery_code().unwrap(), &*code);
-        write_favorites(root, &["changed"]);
-        let restore = |earlier: Option<&str>| {
-            Job::Restore(
-                backup.clone(),
-                BTreeSet::from([Category::Favorites]),
-                earlier.map(|s| Zeroizing::new(s.to_owned())),
-            )
+        let outcome = a.execute(a_root, &drive, &rekey, one).unwrap();
+        assert!(outcome.changes.names().next().is_some());
+        write_favorites(a_root, &["first", "meanwhile"]);
+        let a = match outcome.commit(a_root) {
+            Err(Failed {
+                error: Error::Changed,
+                state: Some(state),
+            }) => *state,
+            _ => panic!("the changed file must stop the write"),
         };
-        let state = state
-            .execute(root, &drive, &restore(None), "the second password")
-            .unwrap()
-            .commit(root)
-            .unwrap();
-        assert_eq!(favorites(root), BTreeSet::from(["first".into()]));
-        // Encryption off: the old backup needs the password of then. A
-        // profile file written before the result lands does not lose it.
+        assert_ne!(&*a.recovery_code().unwrap(), &*code);
+        let a = go(a, a_root, &Job::Sync, two);
+        assert_eq!(
+            favorites(a_root),
+            BTreeSet::from(["first".into(), "b".into(), "meanwhile".into()])
+        );
+
+        // The backup from before needs the password of then.
+        let restore =
+            |key| Job::Restore(backup.clone(), BTreeSet::from([Category::Favorites]), key);
+        assert!(matches!(
+            a.clone()
+                .execute(a_root, &drive, &restore(BackupKey::Current), two),
+            Err(Error::BackupLocked)
+        ));
+        let earlier = BackupKey::Earlier(Zeroizing::new(one.into()));
+        let a = go(a, a_root, &restore(earlier), two);
+        assert_eq!(favorites(a_root), BTreeSet::from(["first".into()]));
+
+        // An unencrypted backup restores into encrypted sync only when the
+        // user confirmed it.
         let off = Job::Rekey {
             remove: None,
             new_password: Zeroizing::new(String::new()),
         };
-        write_favorites(root, &["first", "other"]);
-        let outcome = state
-            .execute(root, &drive, &off, "the second password")
-            .unwrap();
-        let state = if outcome.changes.names().next().is_some() {
-            write_favorites(root, &["first", "other", "meanwhile"]);
-            match outcome.commit(root) {
-                Err(Failed {
-                    error: Error::Changed,
-                    state: Some(state),
-                }) => *state,
-                _ => panic!("the changed file must stop the write"),
-            }
-        } else {
-            outcome.commit(root).unwrap()
-        };
-        assert!(!state.prefs.encrypt);
+        let a = go(a, a_root, &off, two);
+        let a = go(a, a_root, &Job::Backup, "");
+        let plain = a
+            .backups
+            .iter()
+            .find(|b| b.manual && b.id != backup)
+            .unwrap()
+            .id
+            .clone();
+        let a = go(a, a_root, &rekey, "");
+        let restore_plain =
+            |key| Job::Restore(plain.clone(), BTreeSet::from([Category::Favorites]), key);
         assert!(matches!(
-            state.clone().execute(root, &drive, &restore(None), ""),
-            Err(Error::Locked)
+            a.clone()
+                .execute(a_root, &drive, &restore_plain(BackupKey::Current), two),
+            Err(Error::Unencrypted)
         ));
-        let (_, message) = run(state, root, &drive, &restore(Some("the first password")));
+        let message = a
+            .execute(a_root, &drive, &restore_plain(BackupKey::Unencrypted), two)
+            .unwrap()
+            .message;
         assert_eq!(message, "drive_restored");
-        assert_eq!(favorites(root), BTreeSet::from(["first".into()]));
     }
 
     /// The key slots use the platform credential store (DPAPI here).
@@ -1271,7 +1335,11 @@ mod tests {
             let outcome = state.execute(
                 root,
                 &drive,
-                &Job::Restore(copy, BTreeSet::from([Category::Favorites]), None),
+                &Job::Restore(
+                    copy,
+                    BTreeSet::from([Category::Favorites]),
+                    BackupKey::Current,
+                ),
                 password,
             )?;
             outcome.commit(root)?;

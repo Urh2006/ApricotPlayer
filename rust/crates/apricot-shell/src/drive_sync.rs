@@ -23,7 +23,7 @@ use apricot_core::TranslationCatalog;
 use apricot_storage::AppNotification;
 use apricot_sync::{
     Error, Zeroizing,
-    engine::{self, Decision, Job, Outcome, State},
+    engine::{self, BackupKey, Decision, Job, Outcome, State},
     merge::Conflict,
     policy::{Backup, Category, Initial, Mode, Strategy},
 };
@@ -82,8 +82,10 @@ pub struct Report {
     pub message: Option<String>,
     /// Speak `message`; only for work the user started and for problems.
     pub announce: bool,
-    /// A new recovery key waits to be shown: call [`DriveSync::show_pending`].
+    /// A new recovery key or a question waits: call [`DriveSync::show_pending`].
     pub prompt: bool,
+    /// The synced settings changed the equalizer: it replaces the player's.
+    pub equalizer_changed: bool,
 }
 
 impl Report {
@@ -131,7 +133,6 @@ struct Running {
 type Signature = Vec<Option<(u64, SystemTime)>>;
 
 /// The sync state of one window.
-#[allow(clippy::struct_excessive_bools)] // Independent one-shot flags.
 pub struct DriveSync {
     root: PathBuf,
     loaded: bool,
@@ -153,11 +154,12 @@ pub struct DriveSync {
     /// The number of conflicts last reported.
     reported_conflicts: usize,
     show_recovery_key: bool,
-    /// The backup and categories of the restore that runs, for asking the
-    /// password or recovery key of a backup made before the key changed.
+    /// The backup and categories of the restore that runs, and whether it
+    /// already had the password of then: for the questions below.
     restore: Option<(String, BTreeSet<Category>, bool)>,
-    /// That restore needs the earlier password or recovery key.
-    ask_backup_secret: bool,
+    /// That restore needs the password of then, or a yes to restore an
+    /// unencrypted backup.
+    restore_question: Option<Error>,
     /// The message of the last finished sync.
     last_message: Option<&'static str>,
 }
@@ -179,6 +181,28 @@ fn signature(root: &Path) -> Signature {
 }
 
 /// The message key of an error (`apricot_sync::Error` displays its key).
+/// The synced equalizer settings, to tell whether a sync changed them.
+fn equalizer(application: &Application) -> Vec<Option<serde_json::Value>> {
+    let settings = serde_json::to_value(application.settings()).unwrap_or_default();
+    EQUALIZER_SETTINGS
+        .iter()
+        .map(|key| settings.get(*key).cloned())
+        .collect()
+}
+
+const EQUALIZER_SETTINGS: [&str; 10] = [
+    "global_equalizer_enabled",
+    "global_equalizer_preset",
+    "global_equalizer_gains",
+    "equalizer_preset_gains",
+    "equalizer_custom_names",
+    "equalizer_db_range",
+    "equalizer_clipping_protection",
+    "bass_boost_intensity",
+    "equalizer_advanced_v1",
+    "audio_processing_v1",
+];
+
 fn error_text(catalog: &TranslationCatalog, error: Error) -> String {
     catalog.text(&error.to_string()).to_owned()
 }
@@ -296,7 +320,7 @@ impl DriveSync {
             reported_conflicts: 0,
             show_recovery_key: false,
             restore: None,
-            ask_backup_secret: false,
+            restore_question: None,
             last_message: None,
         }
     }
@@ -496,7 +520,7 @@ impl DriveSync {
             Ok((state, files, message)) if message == "drive_reset" => {
                 // Publish this device's data at once; the new recovery key
                 // follows with that sync.
-                self.state = Some(state);
+                self.adopt(state, &mut report);
                 self.blocked = None;
                 self.last_error = None;
                 self.start_job(Kind::Manual, Job::Sync);
@@ -506,7 +530,9 @@ impl DriveSync {
             }
             Ok((state, files, message)) => {
                 if !files.is_empty() {
+                    let before = equalizer(application);
                     application.reload_synced(&files);
+                    report.equalizer_changed = equalizer(application) != before;
                 }
                 self.blocked = None;
                 self.last_error = None;
@@ -527,11 +553,13 @@ impl DriveSync {
                     report.announce = true;
                 }
             }
-            Err(Error::Locked) if restore.as_ref().is_some_and(|(_, _, earlier)| !earlier) => {
-                // A backup from before the key changed: ask for the password
-                // or recovery key of then. Automatic sync goes on.
+            Err(error @ (Error::BackupLocked | Error::Unencrypted))
+                if restore.as_ref().is_some_and(|(_, _, asked)| !asked) =>
+            {
+                // A backup from before the key changed, or one without
+                // encryption: ask the user. Automatic sync goes on.
                 self.restore = restore;
-                self.ask_backup_secret = true;
+                self.restore_question = Some(error);
                 report.prompt = true;
             }
             Err(error) => {
@@ -552,8 +580,7 @@ impl DriveSync {
                     | Error::Untrusted
                     | Error::Configuration
                     | Error::Replaced
-                        if kind != Kind::Connect
-                            && !(kind == Kind::Restore && error == Error::Locked) =>
+                        if kind != Kind::Connect =>
                     {
                         if self.blocked.is_none() {
                             Self::notify(application, catalog, &text);
@@ -628,8 +655,16 @@ impl DriveSync {
         if std::mem::take(&mut self.show_recovery_key) {
             self.show_recovery_key(catalog, ui);
         }
-        if std::mem::take(&mut self.ask_backup_secret) {
-            self.backup_secret(catalog, ui);
+        match self.restore_question.take() {
+            Some(Error::BackupLocked) => self.backup_secret(catalog, ui),
+            Some(Error::Unencrypted) => {
+                if ui.ask_yes_no(catalog.text("drive_backup_plain")) {
+                    self.restart_restore(catalog, ui, BackupKey::Unencrypted);
+                } else {
+                    self.restore = None;
+                }
+            }
+            _ => {}
         }
     }
 
@@ -663,8 +698,22 @@ impl DriveSync {
             ui.error(catalog.text("drive_recovery_empty"));
             return;
         }
+        self.restore = Some((id, categories, false));
+        self.restart_restore(catalog, ui, BackupKey::Earlier(secret));
+    }
+
+    /// The restore that asked a question, again with the answer.
+    fn restart_restore(
+        &mut self,
+        catalog: &TranslationCatalog,
+        ui: &mut dyn DriveSyncUi,
+        key: BackupKey,
+    ) {
+        let Some((id, categories, _)) = self.restore.take() else {
+            return;
+        };
         self.restore = Some((id.clone(), categories.clone(), true));
-        let started = self.start_job(Kind::Restore, Job::Restore(id, categories, Some(secret)));
+        let started = self.start_job(Kind::Restore, Job::Restore(id, categories, key));
         if !started {
             self.restore = None;
         }
@@ -692,24 +741,49 @@ impl DriveSync {
     }
 
     /// The last sync before the app closes: writes a result that waited,
-    /// waits for a running job and then pushes what changed since, at most
+    /// waits for a running job and then pushes what changed, at most
     /// [`EXIT_LIMIT`] in all.
     pub fn shutdown(&mut self) {
         self.ensure_loaded();
         let deadline = Instant::now() + EXIT_LIMIT;
+        // Taken before anything below writes files: a change still waiting
+        // for its quiet time counts too.
+        let mut pending =
+            self.change_seen.is_some() || self.signature.as_ref() != Some(&signature(&self.root));
         if let Some(running) = self.running.take() {
             if running.kind == Kind::Connect {
                 running.cancel.store(true, Ordering::Release);
             }
             let wait = deadline.saturating_duration_since(Instant::now());
-            if let Ok(result) = running.receiver.recv_timeout(wait) {
-                self.finished = Some((running.kind, result));
+            match running.receiver.recv_timeout(wait) {
+                Ok(result) => self.finished = Some((running.kind, result)),
+                // Still running: a second sync beside it would race it.
+                Err(_) => return,
             }
         }
         // A result held back by a dialog: a new password, a restore or a
         // device list Google Drive already has.
-        if let Some((_, Ok(outcome))) = self.finished.take() {
-            self.commit_at_exit(outcome);
+        match self.finished.take() {
+            Some((_, Ok(outcome))) => {
+                // A sync that pushed everything leaves nothing pending;
+                // anything else (a restore, a reset, a write stopped by a
+                // changed file) is followed by the last sync.
+                let synced = outcome.message == "drive_done";
+                if !self.commit_at_exit(outcome) || !synced {
+                    pending = true;
+                }
+            }
+            Some((
+                _,
+                Err(
+                    Error::Login
+                    | Error::Locked
+                    | Error::Untrusted
+                    | Error::Configuration
+                    | Error::Replaced,
+                ),
+            )) => return,
+            _ => {}
         }
         let Some(state) = self.state.clone() else {
             return;
@@ -717,8 +791,7 @@ impl DriveSync {
         if state.prefs.paused || state.prefs.mode == Mode::Manual || self.blocked.is_some() {
             return;
         }
-        let changed = self.signature.as_ref() != Some(&signature(&self.root));
-        if !changed && state.prefs.mode == Mode::Background {
+        if !pending && state.prefs.mode == Mode::Background {
             return;
         }
         let (sender, receiver) = mpsc::channel();
@@ -732,19 +805,20 @@ impl DriveSync {
         }
     }
 
-    fn commit_at_exit(&mut self, outcome: Outcome) {
-        let state = match outcome.commit(&self.root) {
-            Ok(state) => state,
+    /// `true` when the result was written as it is.
+    fn commit_at_exit(&mut self, outcome: Outcome) -> bool {
+        let (state, written) = match outcome.commit(&self.root) {
+            Ok(state) => (state, true),
             Err(failed) => match failed.state {
-                Some(state) => *state,
-                None => return,
+                Some(state) => (*state, false),
+                None => return false,
             },
         };
         if let Some(previous) = &self.state {
             previous.forget_replaced(&state);
         }
         self.state = Some(state);
-        self.signature = Some(signature(&self.root));
+        written
     }
 
     /// Main menu Sync and backups (`open_drive_sync`).
@@ -801,7 +875,7 @@ impl DriveSync {
                 return;
             };
             selected = index;
-            if matches!(index, 2 | 7 | 8) && self.busy() {
+            if matches!(index, 2..=5 | 7..=9) && self.busy() {
                 // These change what a running sync also writes: wait, so
                 // nothing typed is lost.
                 ui.status(catalog.text("drive_running"));
@@ -1454,7 +1528,10 @@ impl DriveSync {
                     return false;
                 }
                 self.restore = Some((copy.id.clone(), selected.clone(), false));
-                (Kind::Restore, Job::Restore(copy.id.clone(), selected, None))
+                (
+                    Kind::Restore,
+                    Job::Restore(copy.id.clone(), selected, BackupKey::Current),
+                )
             }
         };
         let started = self.start_job(kind, job);
@@ -1805,7 +1882,9 @@ impl DriveSync {
                 }
             };
             if !self.edit(catalog, ui, |state| {
-                apricot_platform::audiovault_credentials::forget_protected(&state.password);
+                if state.password != sealed {
+                    apricot_platform::audiovault_credentials::forget_protected(&state.password);
+                }
                 state.password = sealed;
                 state.recovery = false;
             }) {
@@ -1859,7 +1938,11 @@ impl DriveSync {
             }
         };
         if self.edit(catalog, ui, |state| {
-            apricot_platform::audiovault_credentials::forget_protected(&state.password);
+            // The Keychain names an item by its content: the same password
+            // is the same item, which must stay.
+            if state.password != sealed {
+                apricot_platform::audiovault_credentials::forget_protected(&state.password);
+            }
             state.password = sealed;
             state.recovery = recovery;
             state.prefs.encrypt = true;
@@ -2013,6 +2096,8 @@ impl crate::Shell {
         if report.settings_changed() {
             self.apply_integrations();
             self.apply_audio_processing_to_player(ui);
+        }
+        if report.equalizer_changed {
             self.application.set_player_equalizer(None);
             self.apply_player_equalizer(ui);
         }

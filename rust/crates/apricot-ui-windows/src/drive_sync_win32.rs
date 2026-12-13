@@ -172,16 +172,25 @@ unsafe fn apply(window: HWND, report: &Report) {
     if report.settings_changed() {
         super::apply_integrations(window);
         let _ = super::apply_global_shortcuts(window);
-        // As after Settings: the synced equalizer replaces the player's own.
+        let _ = PostMessageW(
+            Some(window),
+            super::WM_APPLY_AUDIO_PROCESSING,
+            WPARAM(0),
+            LPARAM(0),
+        );
+    }
+    // As after Settings: a synced equalizer replaces the player's own, but
+    // only when the equalizer itself changed.
+    if report.equalizer_changed {
         if let Some(state) = state_mut(window) {
             state.application.set_player_equalizer(None);
         }
-        for (message, force) in [
-            (super::WM_APPLY_GLOBAL_EQUALIZER, 1),
-            (super::WM_APPLY_AUDIO_PROCESSING, 0),
-        ] {
-            let _ = PostMessageW(Some(window), message, WPARAM(force), LPARAM(0));
-        }
+        let _ = PostMessageW(
+            Some(window),
+            super::WM_APPLY_GLOBAL_EQUALIZER,
+            WPARAM(1),
+            LPARAM(0),
+        );
     }
     let Some(state) = state_mut(window) else {
         return;

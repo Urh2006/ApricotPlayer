@@ -110,8 +110,10 @@ pub fn reconcile(
                     // other devices drop them instead of adding them back.
                     let mut replaced = here.clone();
                     for (id, record) in there {
+                        // Newer than what it deletes, so no earlier edit
+                        // elsewhere outranks it.
                         replaced.entry(id.clone()).or_insert_with(|| Record {
-                            changed_ms: record.changed_ms,
+                            changed_ms: record.changed_ms.saturating_add(1),
                             device: record.device.clone(),
                             value: None,
                         });

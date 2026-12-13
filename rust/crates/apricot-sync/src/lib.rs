@@ -34,6 +34,13 @@ pub enum Error {
     /// The synced data in Google Drive was deleted or started over.
     #[error("drive_replaced")]
     Replaced,
+    /// Neither the current key nor the secret given opens this backup.
+    #[error("drive_backup_locked")]
+    BackupLocked,
+    /// An unencrypted backup while sync is encrypted: it cannot be
+    /// verified, so the user confirms it first.
+    #[error("drive_backup_plain")]
+    Unencrypted,
 }
 impl From<oauth::Error> for Error {
     fn from(error: oauth::Error) -> Self {
