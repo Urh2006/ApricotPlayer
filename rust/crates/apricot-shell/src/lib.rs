@@ -18,6 +18,7 @@ mod cookies;
 pub mod data_reset;
 mod download_work;
 mod downloads;
+pub mod drive_sync;
 mod equalizer_dialog;
 mod feature_form;
 pub mod file_manager;
@@ -183,6 +184,8 @@ pub struct Shell {
     audiovault: audiovault::AudiovaultState,
     spotify: spotify::SpotifyState,
     my_youtube: my_youtube::MyYoutubeState,
+    /// Google Drive sync; taken out while one of its dialogs runs.
+    drive_sync: Option<drive_sync::DriveSync>,
     /// A Settings browser export runs.
     settings_cookie_export_running: bool,
     actions: shell_actions::ActionState,
@@ -197,7 +200,9 @@ impl Shell {
 
     pub fn new(application: Application) -> Self {
         let model = application.main_menu_model();
+        let drive_sync = Some(drive_sync::DriveSync::new(application.app_data_folder()));
         Self {
+            drive_sync,
             application,
             sources: sources::SourcesController::default(),
             pending_saved_iptv: None,
@@ -279,6 +284,7 @@ impl Shell {
         self.start_rss(ui);
         self.configure_app_update_timer(ui);
         self.schedule_startup_update_checks(ui);
+        ui.set_drive_sync_timer(true);
         if self.spotify.service_running() {
             ui.set_background_polling(true);
         }
@@ -460,6 +466,10 @@ impl Shell {
                 self.show_my_youtube(ui);
                 return;
             }
+            "drive_sync" => {
+                self.show_drive_sync(ui);
+                return;
+            }
             "file_converter" | "folder_converter" => {
                 self.show_converter(ui, item.id == "folder_converter");
                 return;
@@ -520,6 +530,14 @@ impl Shell {
             return;
         }
         match action_id {
+            "open_drive_sync" => {
+                self.show_drive_sync(ui);
+                return;
+            }
+            "drive_sync_now" => {
+                self.drive_sync_now(ui);
+                return;
+            }
             "resume_last_session" => {
                 self.resume_last_player_session(ui);
                 return;

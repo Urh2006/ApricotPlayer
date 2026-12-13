@@ -258,6 +258,8 @@ const ACTION_CATEGORIES: &[(&str, &str)] = &[
     ("queue_audio", "downloads"),
     ("open_current_downloads", "downloads"),
     ("open_settings", "system"),
+    ("open_drive_sync", "system"),
+    ("drive_sync_now", "system"),
     ("copy_diagnostic_report", "system"),
     ("open_integrations", "system"),
     ("settings_import", "system"),

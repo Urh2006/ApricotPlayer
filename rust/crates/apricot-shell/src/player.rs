@@ -1409,6 +1409,7 @@ impl Shell {
         if let Some(message) = self.sources.finish_recording(&catalog) {
             save_recording_notice(&mut self.application, &message);
         }
+        self.drive_sync_shutdown();
         apricot_platform::stop_warm_processes();
     }
 }

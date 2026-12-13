@@ -261,6 +261,10 @@ impl Default for SourcesController {
 }
 
 impl SourcesController {
+    /// Reload the portable station lists next time their window opens.
+    pub fn invalidate_synced_lists(&mut self) {
+        self.loaded = None;
+    }
     fn load(&mut self, ui: &mut dyn SourcesUi, environment: &SourcesEnvironment) {
         if self.loaded.as_ref() == Some(&environment.directory) {
             return;

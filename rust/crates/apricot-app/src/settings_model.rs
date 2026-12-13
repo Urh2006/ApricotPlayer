@@ -67,6 +67,7 @@ pub enum SettingsCommand {
     RecordingSettings,
     OpenIntegrations,
     ConverterOptions,
+    DriveSync,
     ExportSettings,
     ImportSettings,
     ExportBookmarks,
@@ -87,6 +88,7 @@ impl SettingsCommand {
         Some(match self {
             Self::OpenIntegrations => "open_integrations",
             Self::GlobalShortcuts => "open_global_shortcuts",
+            Self::DriveSync => "open_drive_sync",
             Self::ExportSettings => "settings_export",
             Self::ImportSettings => "settings_import",
             Self::ExportBookmarks => "bookmarks_export",
@@ -404,6 +406,7 @@ impl SettingsScreenModel {
                 label: catalog.text("shortcut_open_global_shortcuts").to_owned(),
             });
             for (command, label) in [
+                (SettingsCommand::DriveSync, "drive_sync"),
                 (SettingsCommand::ExportSettings, "settings_export"),
                 (SettingsCommand::ImportSettings, "settings_import"),
                 (SettingsCommand::ExportBookmarks, "bookmarks_export"),
@@ -560,6 +563,7 @@ fn general_groups() -> GroupTable {
             vec![
                 Command(C::OpenIntegrations),
                 Command(C::GlobalShortcuts),
+                Command(C::DriveSync),
                 Command(C::ExportSettings),
                 Command(C::ImportSettings),
                 Command(C::ExportBookmarks),
@@ -2445,9 +2449,10 @@ mod tests {
             Path::new(r"C:\Profile\settings.json"),
             SettingsSection::General,
         );
-        // macOS adds "Import data from Windows" after "Set default player".
+        // macOS adds "Import data from Windows" after "Set default player";
+        // 2.3 adds Sync and backups (Google Drive).
         let mac = usize::from(cfg!(target_os = "macos"));
-        assert_eq!(model.controls.len(), 27 + mac);
+        assert_eq!(model.controls.len(), 28 + mac);
         assert!(matches!(
             &model.controls[0],
             SettingsControl::Choice {
@@ -2622,14 +2627,15 @@ mod tests {
         let expected = [
             // 2.1 adds the yt-dlp channel and appends integrations, global
             // shortcuts and the four import and export commands; 2.1.8
-            // appends "Delete all ApricotPlayer data".
+            // appends "Delete all ApricotPlayer data"; 2.3 adds Sync and
+            // backups (Google Drive).
             (
                 SettingsSection::General,
-                27 + usize::from(cfg!(target_os = "macos")),
+                28 + usize::from(cfg!(target_os = "macos")),
             ),
             // 19 Python items, Spotify, My YouTube (2.2.0), the four 2.1
-            // entries and the reset button.
-            (SettingsSection::MainMenu, 26),
+            // entries, Sync and backups (2.3) and the reset button.
+            (SettingsSection::MainMenu, 27),
             // 2.1 adds "Custom seek amount" and "Open a file from the
             // system with" and appends "Audio processing" and "Playback
             // transitions".

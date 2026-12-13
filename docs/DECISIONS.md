@@ -83,3 +83,14 @@ app-data direktorij in ne zamenjajo stabilne Python namestitve.
 Prvi javni Rust build je odobreni 2.0 release. To je ozka izjema od D-002 za čas
 rewrita; obstoječe 1.x beta/stable vedenje in končni 2.0 release se vedno ravnajo
 po pravilih kanalov.
+
+## D-012: Sinhronizacija naprav najprej samo prek Google Drive
+
+Sinhronizacija in varnostne kopije uporabniških podatkov (nastavitve, favorites, zgodovina, playlisti, pozicije, bookmarks, subscriptions, RSS, queue, obvestila) tečejo prek uradne ApricotPlayer registracije za Google Drive z omejenima dovoljenjema `drive.appdata` in `drive.file`. Drugi ponudniki počakajo.
+
+- Sinhronizirano stanje je skrita datoteka v appDataFolder, varnostne kopije so v vidni mapi "ApricotPlayer Backups". Medijske datoteke se ne nalagajo; mape se preslikajo z aliasi, manjkajoče datoteke so označene kot nedosegljive.
+- Šifriranje (Argon2id + XChaCha20-Poly1305) je privzeto vklopljeno, z geslom v Credential Managerju oziroma Keychainu in obnovitvenim ključem. Nova naprava se odobri z obstoječe naprave ali z obnovitvenim ključem.
+- Privzeti način je v ozadju, privzeta strategija pametno združevanje; izbrisi se prenesejo, pri pozicijah zmaga zadnje poslušanje, nerazrešeni spori gredo v center za obvestila brez kraje fokusa.
+- Ob prvi sinhronizaciji uporabnik izbere združevanje (privzeto), lokalno ali oblak; prepis zahteva dodatno potrditev in pred njim se naredi varnostna kopija.
+- Hramba kopij: 7 dnevnih, 4 tedenske, 3 mesečne; ročne kopije ostanejo.
+- OAuth odjemalca se vgradita ob gradnji iz `APRICOT_GOOGLE_CLIENT_ID`/`APRICOT_GOOGLE_CLIENT_SECRET`; skrivnost se nikoli ne commita.

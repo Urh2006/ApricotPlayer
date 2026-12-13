@@ -3458,6 +3458,60 @@ impl Application {
         self.save_settings()
     }
 
+    /// Refresh only committed data. Leave navigation and the active player intact.
+    pub fn reload_synced(&mut self, names: &[String]) {
+        let root = self.app_data_folder();
+        for name in names {
+            let path = root.join(name);
+            match name.as_str() {
+                "settings.json" => {
+                    self.settings.reload_synced();
+                    apricot_core::set_short_announcements(
+                        self.settings.current().announcement_verbosity == "short",
+                    );
+                }
+                "favorites.json" | "history.json" => {
+                    let file = MediaListFile::new(path);
+                    let loaded = MediaCollectionController::load(file.clone(), &file);
+                    if name == "favorites.json" {
+                        self.state.favorites = loaded;
+                    } else {
+                        self.state.history = loaded;
+                    }
+                }
+                "bookmarks.json" => {
+                    let file = BookmarkFile::new(path);
+                    self.configure_bookmarks(file.clone(), &file, unix_timestamp());
+                }
+                "subscriptions.json" => {
+                    let file = SubscriptionFile::new(path);
+                    self.configure_subscriptions(file.clone(), &file);
+                }
+                "rss_feeds.json" => {
+                    let file = RssFeedFile::new(path);
+                    self.configure_rss_feeds(file.clone(), &file);
+                }
+                "playlists.json" => {
+                    let file = UserPlaylistFile::new(path);
+                    self.configure_user_playlists(file.clone(), &file);
+                }
+                "playback_positions.json" => {
+                    let file = PlaybackPositionFile::new(path);
+                    self.configure_playback_positions(file.clone(), &file);
+                }
+                "playback_queue.json" => {
+                    let file = PlaybackQueueFile::new(path);
+                    self.configure_playback_queue(file.clone(), &file);
+                }
+                "notifications.json" => {
+                    let file = NotificationFile::new(path);
+                    self.configure_notifications(file.clone(), &file);
+                }
+                _ => {}
+            }
+        }
+    }
+
     /// The app data folder (the folder of `settings.json`).
     pub fn app_data_folder(&self) -> PathBuf {
         self.settings

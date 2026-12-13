@@ -17,6 +17,53 @@ pub fn open_url(url: &str) -> io::Result<Child> {
     open(OsStr::new(url))
 }
 
+/// Opens a sign-in page in the default browser and waits until the
+/// browser has it. On Windows this goes through the shell's own URL
+/// handler, as the Spotify sign-in does: Explorer does not reliably pass a
+/// long OAuth address with several query parameters on to the browser.
+///
+/// # Errors
+///
+/// Returns an error when no browser could be started.
+#[cfg(windows)]
+#[allow(unsafe_code)]
+pub fn open_sign_in(url: &str) -> io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows::{
+        Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL},
+        core::{PCWSTR, w},
+    };
+    let wide: Vec<u16> = OsStr::new(url).encode_wide().chain(Some(0)).collect();
+    // SAFETY: both strings are NUL-terminated and outlive the call.
+    let result = unsafe {
+        ShellExecuteW(
+            None,
+            w!("open"),
+            PCWSTR(wide.as_ptr()),
+            None,
+            None,
+            SW_SHOWNORMAL,
+        )
+    };
+    // ShellExecuteW reports success with a value above 32.
+    if result.0 as usize > 32 {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
+    }
+}
+
+/// Opens a sign-in page in the default browser and waits until the
+/// browser has it.
+///
+/// # Errors
+///
+/// Returns an error when no browser could be started.
+#[cfg(not(windows))]
+pub fn open_sign_in(url: &str) -> io::Result<()> {
+    open_url(url)?.wait().map(drop)
+}
+
 /// Opens a file with its default application, or a folder in the file
 /// manager.
 ///

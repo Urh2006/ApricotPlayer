@@ -9,6 +9,7 @@ publish.workspace = true
 # It holds the behavior that the Windows UI keeps in `win32.rs` today, so the
 # macOS UI renders the same screens, messages and focus targets.
 [dependencies]
+apricot-sync.workspace = true
 apricot-app.workspace = true
 apricot-core.workspace = true
 apricot-media.workspace = true
