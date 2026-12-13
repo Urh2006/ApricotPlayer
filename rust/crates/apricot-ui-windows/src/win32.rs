@@ -1524,8 +1524,6 @@ unsafe extern "system" fn window_proc(
                 if state.application.player_session().is_open() {
                     persist_current_playback_position(&mut state);
                 }
-                // The last sync sees the saved position (Google Drive sync).
-                drive_sync::shutdown(window, &mut state);
                 // A recording in progress is finished and saved, not cut off;
                 // a failure or a kept "(incomplete)" file is told at the next
                 // start (review 2.1).
@@ -1533,6 +1531,9 @@ unsafe extern "system" fn window_proc(
                 if let Some(notice) = state.source_tools.finish_recording(&catalog) {
                     apricot_shell::save_recording_notice(&mut state.application, &notice);
                 }
+                // The last sync after everything else is saved, so it sees
+                // the position and nothing overwrites what it writes.
+                drive_sync::shutdown(window, &mut state);
                 for cancellation in state.download_cancellations.values() {
                     cancellation.store(true, AtomicOrdering::Release);
                 }

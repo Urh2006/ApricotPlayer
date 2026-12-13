@@ -208,6 +208,10 @@ impl Login {
                     "HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nCache-Control: no-store\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{message}",
                     message.len()
                 );
+                // Close our side first and read what the browser still sent,
+                // so it shows the page instead of a connection reset.
+                let _ = stream.shutdown(std::net::Shutdown::Write);
+                let _ = std::io::copy(&mut (&stream).take(65536), &mut std::io::sink());
                 drop(stream);
                 if cancel.load(Ordering::Acquire) {
                     return Err(Error::Cancelled);

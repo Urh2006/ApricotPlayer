@@ -131,6 +131,7 @@ struct Running {
 type Signature = Vec<Option<(u64, SystemTime)>>;
 
 /// The sync state of one window.
+#[allow(clippy::struct_excessive_bools)] // Independent one-shot flags.
 pub struct DriveSync {
     root: PathBuf,
     loaded: bool,
@@ -152,6 +153,11 @@ pub struct DriveSync {
     /// The number of conflicts last reported.
     reported_conflicts: usize,
     show_recovery_key: bool,
+    /// The backup and categories of the restore that runs, for asking the
+    /// password or recovery key of a backup made before the key changed.
+    restore: Option<(String, BTreeSet<Category>, bool)>,
+    /// That restore needs the earlier password or recovery key.
+    ask_backup_secret: bool,
     /// The message of the last finished sync.
     last_message: Option<&'static str>,
 }
@@ -289,6 +295,8 @@ impl DriveSync {
             reported_devices: BTreeSet::new(),
             reported_conflicts: 0,
             show_recovery_key: false,
+            restore: None,
+            ask_backup_secret: false,
             last_message: None,
         }
     }
@@ -460,12 +468,30 @@ impl DriveSync {
         result: Result<Outcome, Error>,
     ) -> Report {
         let mut report = Report::default();
-        let outcome = result.and_then(|outcome| {
-            let files: Vec<String> = outcome.changes.names().map(str::to_owned).collect();
-            let message = outcome.message;
-            let state = outcome.commit(&self.root)?;
-            Ok((state, files, message))
-        });
+        let outcome = match result {
+            Ok(outcome) => {
+                let files: Vec<String> = outcome.changes.names().map(str::to_owned).collect();
+                let message = outcome.message;
+                match outcome.commit(&self.root) {
+                    Ok(state) => Ok((state, files, message)),
+                    Err(failed) => {
+                        // Google Drive already has this result (a new
+                        // password, recovery key or device list): keep it,
+                        // and merge the files again on the next sync.
+                        if let Some(state) = failed.state {
+                            self.adopt(*state, &mut report);
+                        }
+                        Err(failed.error)
+                    }
+                }
+            }
+            Err(error) => Err(error),
+        };
+        let restore = if kind == Kind::Restore {
+            self.restore.take()
+        } else {
+            None
+        };
         match outcome {
             Ok((state, files, message)) if message == "drive_reset" => {
                 // Publish this device's data at once; the new recovery key
@@ -479,19 +505,16 @@ impl DriveSync {
                 report.announce = true;
             }
             Ok((state, files, message)) => {
-                let previous_code = self.state.as_ref().and_then(|state| state.code.clone());
                 if !files.is_empty() {
                     application.reload_synced(&files);
                 }
-                self.signature = Some(signature(&self.root));
                 self.blocked = None;
                 self.last_error = None;
-                if state.code.is_some() && state.code != previous_code {
-                    self.show_recovery_key = true;
-                    report.prompt = true;
-                }
                 let attention = self.attention(application, catalog, &state);
-                self.state = Some(state);
+                self.adopt(state, &mut report);
+                // After the notices above, which write notifications.json,
+                // so they do not start another sync.
+                self.signature = Some(signature(&self.root));
                 report.files = files;
                 let repeated = self.last_message.replace(message) == Some(message);
                 if kind.spoken() || message != "drive_done" {
@@ -503,6 +526,13 @@ impl DriveSync {
                     report.message = Some(attention);
                     report.announce = true;
                 }
+            }
+            Err(Error::Locked) if restore.as_ref().is_some_and(|(_, _, earlier)| !earlier) => {
+                // A backup from before the key changed: ask for the password
+                // or recovery key of then. Automatic sync goes on.
+                self.restore = restore;
+                self.ask_backup_secret = true;
+                report.prompt = true;
             }
             Err(error) => {
                 let text = error_text(catalog, error);
@@ -522,7 +552,8 @@ impl DriveSync {
                     | Error::Untrusted
                     | Error::Configuration
                     | Error::Replaced
-                        if kind != Kind::Connect =>
+                        if kind != Kind::Connect
+                            && !(kind == Kind::Restore && error == Error::Locked) =>
                     {
                         if self.blocked.is_none() {
                             Self::notify(application, catalog, &text);
@@ -575,11 +606,73 @@ impl DriveSync {
         message
     }
 
-    /// Shows the recovery key a new connection or password produced.
+    /// Takes a saved state: shows a new recovery key once and removes the
+    /// secrets it replaced from the credential store.
+    fn adopt(&mut self, state: State, report: &mut Report) {
+        if let Some(previous) = &self.state {
+            if state.code.is_some() && state.code != previous.code {
+                self.show_recovery_key = true;
+                report.prompt = true;
+            }
+            previous.forget_replaced(&state);
+        } else if state.code.is_some() {
+            self.show_recovery_key = true;
+            report.prompt = true;
+        }
+        self.state = Some(state);
+    }
+
+    /// Shows the recovery key a new connection or password produced, or
+    /// asks for the earlier password of a backup.
     pub fn show_pending(&mut self, catalog: &TranslationCatalog, ui: &mut dyn DriveSyncUi) {
         if std::mem::take(&mut self.show_recovery_key) {
             self.show_recovery_key(catalog, ui);
         }
+        if std::mem::take(&mut self.ask_backup_secret) {
+            self.backup_secret(catalog, ui);
+        }
+    }
+
+    /// A backup made before the key changed opens with the password or the
+    /// recovery key that was in use then.
+    fn backup_secret(&mut self, catalog: &TranslationCatalog, ui: &mut dyn DriveSyncUi) {
+        let Some((id, categories, _)) = self.restore.take() else {
+            return;
+        };
+        let mut form = FeatureForm::localized(
+            catalog,
+            catalog.text("drive_backup_secret"),
+            vec![FormField::secret(
+                "secret",
+                catalog.text("drive_backup_secret_field"),
+                "",
+            )],
+        );
+        catalog.text("drive_restore").clone_into(&mut form.submit);
+        let Some(values) = ui.form(&form) else {
+            return;
+        };
+        let secret = Zeroizing::new(
+            values
+                .get("secret")
+                .and_then(FormValue::text)
+                .unwrap_or_default()
+                .to_owned(),
+        );
+        if secret.trim().is_empty() {
+            ui.error(catalog.text("drive_recovery_empty"));
+            return;
+        }
+        self.restore = Some((id.clone(), categories.clone(), true));
+        let started = self.start_job(Kind::Restore, Job::Restore(id, categories, Some(secret)));
+        if !started {
+            self.restore = None;
+        }
+        ui.status(catalog.text(if started {
+            "drive_syncing"
+        } else {
+            "drive_running"
+        }));
     }
 
     /// Sync now: the global shortcut and the menu row.
@@ -598,38 +691,60 @@ impl DriveSync {
         ui.status(catalog.text("drive_syncing"));
     }
 
-    /// The last sync before the app closes: waits for a running sync and
-    /// pushes changes made since, at most [`EXIT_LIMIT`] in all.
+    /// The last sync before the app closes: writes a result that waited,
+    /// waits for a running job and then pushes what changed since, at most
+    /// [`EXIT_LIMIT`] in all.
     pub fn shutdown(&mut self) {
         self.ensure_loaded();
         let deadline = Instant::now() + EXIT_LIMIT;
+        if let Some(running) = self.running.take() {
+            if running.kind == Kind::Connect {
+                running.cancel.store(true, Ordering::Release);
+            }
+            let wait = deadline.saturating_duration_since(Instant::now());
+            if let Ok(result) = running.receiver.recv_timeout(wait) {
+                self.finished = Some((running.kind, result));
+            }
+        }
+        // A result held back by a dialog: a new password, a restore or a
+        // device list Google Drive already has.
+        if let Some((_, Ok(outcome))) = self.finished.take() {
+            self.commit_at_exit(outcome);
+        }
         let Some(state) = self.state.clone() else {
             return;
         };
         if state.prefs.paused || state.prefs.mode == Mode::Manual || self.blocked.is_some() {
             return;
         }
-        let mut pending = self.running.take().map(|running| running.receiver);
-        if pending.is_none() {
-            let changed = self.signature.as_ref() != Some(&signature(&self.root));
-            let finished = self.finished.take().is_some();
-            if !changed && !finished && state.prefs.mode == Mode::Background {
-                return;
-            }
-            let (sender, receiver) = mpsc::channel();
-            let root = self.root.clone();
-            std::thread::spawn(move || {
-                let _ = sender.send(state.run(&root, &Job::Sync));
-            });
-            pending = Some(receiver);
-        }
-        let Some(receiver) = pending else {
+        let changed = self.signature.as_ref() != Some(&signature(&self.root));
+        if !changed && state.prefs.mode == Mode::Background {
             return;
-        };
+        }
+        let (sender, receiver) = mpsc::channel();
+        let root = self.root.clone();
+        std::thread::spawn(move || {
+            let _ = sender.send(state.run(&root, &Job::Sync));
+        });
         let wait = deadline.saturating_duration_since(Instant::now());
         if let Ok(Ok(outcome)) = receiver.recv_timeout(wait) {
-            let _ = outcome.commit(&self.root);
+            self.commit_at_exit(outcome);
         }
+    }
+
+    fn commit_at_exit(&mut self, outcome: Outcome) {
+        let state = match outcome.commit(&self.root) {
+            Ok(state) => state,
+            Err(failed) => match failed.state {
+                Some(state) => *state,
+                None => return,
+            },
+        };
+        if let Some(previous) = &self.state {
+            previous.forget_replaced(&state);
+        }
+        self.state = Some(state);
+        self.signature = Some(signature(&self.root));
     }
 
     /// Main menu Sync and backups (`open_drive_sync`).
@@ -686,6 +801,12 @@ impl DriveSync {
                 return;
             };
             selected = index;
+            if matches!(index, 2 | 7 | 8) && self.busy() {
+                // These change what a running sync also writes: wait, so
+                // nothing typed is lost.
+                ui.status(catalog.text("drive_running"));
+                continue;
+            }
             let close = match index {
                 0 => {
                     self.show_status(catalog, ui);
@@ -1332,10 +1453,14 @@ impl DriveSync {
                 if !ui.ask_yes_no(catalog.text("drive_restore_confirm")) {
                     return false;
                 }
-                (Kind::Restore, Job::Restore(copy.id.clone(), selected))
+                self.restore = Some((copy.id.clone(), selected.clone(), false));
+                (Kind::Restore, Job::Restore(copy.id.clone(), selected, None))
             }
         };
         let started = self.start_job(kind, job);
+        if !started && kind == Kind::Restore {
+            self.restore = None;
+        }
         ui.status(catalog.text(if started {
             "drive_syncing"
         } else {
@@ -1719,10 +1844,9 @@ impl DriveSync {
         let secret = values
             .get("password")
             .and_then(FormValue::text)
-            .unwrap_or_default()
-            .trim()
-            .to_owned();
-        let secret = Zeroizing::new(secret);
+            .unwrap_or_default();
+        // Only a recovery key is trimmed; a password may have spaces.
+        let secret = Zeroizing::new(if recovery { secret.trim() } else { secret }.to_owned());
         if secret.is_empty() {
             ui.error(catalog.text("drive_recovery_empty"));
             return;
@@ -1892,7 +2016,12 @@ impl crate::Shell {
             self.application.set_player_equalizer(None);
             self.apply_player_equalizer(ui);
         }
-        if !report.files.is_empty() && self.view == crate::View::MainMenu {
+        // Only a menu that really changed is rebuilt: rebuilding the focused
+        // table makes VoiceOver read the row again.
+        if !report.files.is_empty()
+            && self.view == crate::View::MainMenu
+            && self.application.main_menu_model() != self.model
+        {
             let current = ui.selected_row();
             self.refresh_main_menu(ui, crate::MainMenuSelection::Preserve, current, false);
         }

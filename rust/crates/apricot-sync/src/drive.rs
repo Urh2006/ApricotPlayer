@@ -78,6 +78,9 @@ fn network(_: reqwest::Error) -> Error {
 fn metadata(data: &[u8]) -> Result<Value, Error> {
     serde_json::from_slice(data).map_err(|_| Error::Invalid)
 }
+fn oldest_first(files: &mut [File]) {
+    files.sort_by(|a, b| (&a.created_time, &a.id).cmp(&(&b.created_time, &b.id)));
+}
 fn id_of(bytes: &[u8]) -> Result<String, Error> {
     Ok(valid_id(metadata(bytes)?["id"].as_str().ok_or(Error::Invalid)?)?.to_owned())
 }
@@ -148,19 +151,20 @@ impl Drive {
         }
         Err(Error::Invalid)
     }
-    fn state(&self) -> Result<Option<File>, Error> {
+    /// Every copy of the state file, oldest first. Two devices that
+    /// connect at the same moment can each create one; the oldest counts.
+    fn states(&self) -> Result<Vec<File>, Error> {
         let mut matches = self.list("appDataFolder", &format!("name = '{STATE}'"))?;
-        if matches.len() > 1 {
-            return Err(Error::Concurrent);
-        }
-        Ok(matches.pop())
+        oldest_first(&mut matches);
+        Ok(matches)
+    }
+    fn state(&self) -> Result<Option<File>, Error> {
+        Ok(self.states()?.into_iter().next())
     }
     fn folder(&self, create: bool) -> Result<Option<String>, Error> {
         let mut dirs = self.list("drive", &format!("mimeType = '{FOLDER}' and {MARKER}"))?;
-        if dirs.len() > 1 {
-            return Err(Error::Concurrent);
-        }
-        if let Some(dir) = dirs.pop() {
+        oldest_first(&mut dirs);
+        if let Some(dir) = dirs.into_iter().next() {
             return Ok(Some(dir.id));
         }
         if !create {
@@ -206,6 +210,13 @@ impl Drive {
             self.client
                 .get(format!("{API}/drive/v3/files/{}?alt=media", valid_id(id)?)),
         )
+    }
+    fn delete(&self, id: &str) -> Result<(), Error> {
+        self.send(
+            self.client
+                .delete(format!("{API}/drive/v3/files/{}", valid_id(id)?)),
+        )
+        .map(|_| ())
     }
     fn etag(&self, id: &str) -> Result<String, Error> {
         let info = metadata(&self.send(self.client.get(format!(
@@ -257,20 +268,20 @@ impl Repository for Drive {
             return Err(Error::Concurrent);
         }
         let id = self.create(STATE, "appDataFolder", &data)?;
-        if self.state()?.is_none_or(|file| file.id != id) {
+        if self.state()?.is_some_and(|file| file.id != id) {
+            // Another device created it first: drop this copy and merge
+            // with that one on the next try.
+            let _ = self.delete(&id);
             return Err(Error::Concurrent);
         }
         Ok(id)
     }
     fn backups(&self) -> Result<Vec<File>, Error> {
-        let Some(folder) = self.folder(false)? else {
-            return Ok(vec![]);
-        };
+        // Every backup this app wrote, also in a second folder that a race
+        // created; the app only sees files it created itself.
         let mut files = self.list(
             "drive",
-            &format!(
-                "'{folder}' in parents and {MARKER} and mimeType = 'application/octet-stream'"
-            ),
+            &format!("{MARKER} and mimeType = 'application/octet-stream'"),
         )?;
         files.sort_by(|a, b| b.created_time.cmp(&a.created_time));
         Ok(files)
@@ -286,14 +297,10 @@ impl Repository for Drive {
         self.download(id)
     }
     fn reset(&self) -> Result<(), Error> {
-        let Some(file) = self.state()? else {
-            return Ok(());
-        };
-        self.send(
-            self.client
-                .delete(format!("{API}/drive/v3/files/{}", valid_id(&file.id)?)),
-        )
-        .map(|_| ())
+        for file in self.states()? {
+            self.delete(&file.id)?;
+        }
+        Ok(())
     }
     fn trash_copy(&self, id: &str) -> Result<(), Error> {
         if !self

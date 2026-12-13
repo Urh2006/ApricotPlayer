@@ -30,20 +30,32 @@ pub fn open_url(url: &str) -> io::Result<Child> {
 pub fn open_sign_in(url: &str) -> io::Result<()> {
     use std::os::windows::ffi::OsStrExt;
     use windows::{
-        Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL},
+        Win32::{
+            System::Com::{
+                COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoUninitialize,
+            },
+            UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL},
+        },
         core::{PCWSTR, w},
     };
     let wide: Vec<u16> = OsStr::new(url).encode_wide().chain(Some(0)).collect();
-    // SAFETY: both strings are NUL-terminated and outlive the call.
+    // SAFETY: ShellExecute wants COM on the calling thread, which may be a
+    // worker; both strings are NUL-terminated and outlive the call, and
+    // only a successful CoInitializeEx is balanced.
     let result = unsafe {
-        ShellExecuteW(
+        let com = CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE).is_ok();
+        let result = ShellExecuteW(
             None,
             w!("open"),
             PCWSTR(wide.as_ptr()),
             None,
             None,
             SW_SHOWNORMAL,
-        )
+        );
+        if com {
+            CoUninitialize();
+        }
+        result
     };
     // ShellExecuteW reports success with a value above 32.
     if result.0 as usize > 32 {

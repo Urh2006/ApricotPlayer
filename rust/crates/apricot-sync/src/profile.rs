@@ -177,8 +177,11 @@ impl Mappings {
         (file.starts_with(root) && file.is_file()).then_some(file)
     }
     fn media(&self, value: &Value) -> Option<Value> {
+        // The title comes from the reference alone, so a row this device
+        // shows as unavailable projects exactly as the device with the file
+        // sent it and is never taken for an edit.
         if let Some(reference) = value.get("apricot_sync_file").and_then(Value::as_str) {
-            return Some(json!({"apricot_sync_file":reference,"title":value["title"]}));
+            return Some(json!({"apricot_sync_file":reference,"title":file_title(reference)}));
         }
         if let Some(path) = value["local_path"]
             .as_str()
@@ -189,7 +192,7 @@ impl Mappings {
             let reference = self
                 .reference(file)
                 .unwrap_or_else(|| format!("unmapped/{}/{}", digest(path.as_bytes()), name));
-            return Some(json!({"apricot_sync_file":reference,"title":name}));
+            return Some(json!({"apricot_sync_file":reference,"title":file_title(&reference)}));
         }
         let item = pick(value, MEDIA)?;
         if !public_url(item["url"].as_str().or(item["webpage_url"].as_str())?) {
@@ -199,7 +202,7 @@ impl Mappings {
     }
     fn materialize(&self, value: &mut Value) {
         if let Some(id) = value["apricot_sync_file"].as_str() {
-            let name = id.rsplit('/').next().unwrap_or_default();
+            let name = file_title(id);
             if let Some(file) = self.resolve(id) {
                 *value = json!({"kind":"local_file","title":name,"local_path":file,"url":file,"apricot_sync_file":id});
             } else {
@@ -244,9 +247,10 @@ impl Mappings {
                 if value["kind"] == "drive_sync" {
                     return None;
                 }
-                let mut v = pick(value, "kind title timestamp read is_read")?;
-                if !value["item"].is_null() {
-                    v["item"] = self.media(&value["item"])?;
+                let mut v = pick(value, "kind title message timestamp read is_read")?;
+                let item = &value["item"];
+                if !item.is_null() && item.as_object().is_none_or(|o| !o.is_empty()) {
+                    v["item"] = self.media(item)?;
                 }
                 Some(v)
             }
@@ -269,6 +273,9 @@ impl Mappings {
     }
 }
 
+fn file_title(reference: &str) -> &str {
+    reference.rsplit('/').next().unwrap_or_default()
+}
 pub(crate) fn playlist_id(title: &str) -> String {
     format!(":{}", digest(title.as_bytes()))
 }
@@ -279,11 +286,8 @@ fn identity(part: Part, v: &Value) -> Option<String> {
         C::Bookmarks => "id",
         C::Stations if part.section.is_empty() => "id",
         C::Notifications => {
-            return Some(digest(
-                serde_json::to_string(&json!([v["kind"], v["timestamp"], v["title"]]))
-                    .ok()?
-                    .as_bytes(),
-            ));
+            let id = serde_json::to_string(&json!([v["kind"], v["timestamp"], v["title"]])).ok()?;
+            return Some(format!("{}:{}", part.section, digest(id.as_bytes())));
         }
         _ => "url",
     };
@@ -317,6 +321,7 @@ fn read(path: &Path) -> Result<Option<Vec<u8>>, Error> {
 impl Profile {
     /// # Errors
     /// Fails when a profile file cannot be read, parsed, validated or written.
+    #[allow(clippy::too_many_lines)] // One pass over the profile files.
     pub fn load(
         root: &Path,
         enabled: &BTreeSet<Category>,
@@ -326,11 +331,23 @@ impl Profile {
         maps: &Mappings,
     ) -> Result<Self, Error> {
         let mut profile = Self::default();
+        // A change is dated by its file, not by the sync that sends it, so
+        // the latest listen wins even when a device syncs late.
+        let mut stamps = BTreeMap::<Category, i64>::new();
+        let mut absent = Vec::new();
         for part in parts()
             .into_iter()
             .filter(|p| enabled.contains(&p.category))
         {
             let path = root.join(part.file);
+            if let Some(modified) = fs::metadata(&path)
+                .and_then(|m| m.modified())
+                .ok()
+                .map(|t| chrono::DateTime::<chrono::Utc>::from(t).timestamp_millis())
+            {
+                let stamp = stamps.entry(part.category).or_insert(i64::MIN);
+                *stamp = (*stamp).max(modified.min(at));
+            }
             if !profile.raw.contains_key(part.file) {
                 let bytes = read(&path)?;
                 let value = if let Some(bytes) = &bytes {
@@ -355,7 +372,9 @@ impl Profile {
                     }
                 }
             } else {
-                let Some(rows) = rows(doc, part)? else {
+                let Some(rows) = rows(doc, part)?.filter(|_| profile.raw[part.file].is_some())
+                else {
+                    absent.push(part);
                     continue;
                 };
                 if part.category == Category::Queue {
@@ -379,7 +398,30 @@ impl Profile {
                 }
             }
         }
+        // A missing station file or section is not a list of deletions:
+        // what was synced from it stays as it was.
+        for part in absent {
+            let (Some(previous), Some(out)) = (
+                base.get(&part.category),
+                profile.portable.get_mut(&part.category),
+            ) else {
+                continue;
+            };
+            let prefix = format!("{}:", part.section);
+            for (id, record) in previous {
+                if let Some(value) = &record.value
+                    && id.starts_with(&prefix)
+                {
+                    out.entry(id.clone()).or_insert_with(|| value.clone());
+                }
+            }
+        }
         for (&cat, values) in &profile.portable {
+            let at = stamps
+                .get(&cat)
+                .copied()
+                .filter(|&s| s > i64::MIN)
+                .unwrap_or(at);
             let previous = base.get(&cat).cloned().unwrap_or_default();
             if previous.values().any(|r| r.value.is_some())
                 && parts().iter().any(|p| {

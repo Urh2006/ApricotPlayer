@@ -106,7 +106,17 @@ pub fn reconcile(
                     result.local.insert(category, there.clone());
                 }
                 Initial::ReplaceRemote => {
-                    result.remote.insert(category, here.clone());
+                    // Entries only Google Drive has become deletions, so
+                    // other devices drop them instead of adding them back.
+                    let mut replaced = here.clone();
+                    for (id, record) in there {
+                        replaced.entry(id.clone()).or_insert_with(|| Record {
+                            changed_ms: record.changed_ms,
+                            device: record.device.clone(),
+                            value: None,
+                        });
+                    }
+                    result.remote.insert(category, replaced);
                 }
                 Initial::Merge => {}
             }
@@ -226,5 +236,30 @@ mod tests {
             m.remote[&Category::Positions]["track"].value,
             Some(json!(42))
         );
+    }
+
+    #[test]
+    fn replacing_google_drive_deletes_what_only_it_had() {
+        let collection = |ids: &[&str], device| {
+            observe(
+                &Collection::new(),
+                ids.iter().map(|id| ((*id).to_owned(), json!(id))).collect(),
+                device,
+                1,
+            )
+        };
+        let here = Snapshot::from([(Category::Favorites, collection(&["a"], "a"))]);
+        let there = Snapshot::from([(Category::Favorites, collection(&["a", "b"], "b"))]);
+        let m = reconcile(
+            &Snapshot::new(),
+            &here,
+            &there,
+            &BTreeSet::from([Category::Favorites]),
+            Initial::ReplaceRemote,
+            Strategy::Smart,
+        );
+        let remote = &m.remote[&Category::Favorites];
+        assert!(remote["a"].value.is_some());
+        assert!(remote["b"].value.is_none());
     }
 }

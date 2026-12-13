@@ -129,6 +129,32 @@ impl Vault {
     pub fn header(&self) -> &Header {
         &self.header
     }
+    /// The same data key under a new password. The salt and the recovery
+    /// slot stay, so the recovery key keeps working and earlier backups
+    /// still open with this key.
+    /// # Errors
+    /// Rejects empty passwords and key derivation failures.
+    pub fn rewrap(&self, password: &str) -> Result<Self, Error> {
+        let mut header = self.header.clone();
+        header.password = B64.encode(seal(
+            &derive(password, &header.salt)?,
+            &header.context(b"password"),
+            &self.key[..],
+        )?);
+        Ok(Self {
+            header,
+            key: self.key.clone(),
+        })
+    }
+    /// This data key with another header, for an archive written before a
+    /// password change. Decryption still authenticates that header.
+    #[must_use]
+    pub fn with_header(&self, header: Header) -> Self {
+        Self {
+            header,
+            key: self.key.clone(),
+        }
+    }
     fn context(&self, object: &str) -> Vec<u8> {
         [
             self.header.context(b"object").as_slice(),
@@ -174,5 +200,24 @@ mod tests {
         assert!(header.unlock("wrong").is_err());
         assert!(header.recover("wrong").is_err());
         assert_ne!(data, vault.encrypt("sync", b"private bookmark").unwrap());
+    }
+
+    #[test]
+    fn a_new_password_keeps_the_key_and_the_recovery_key() {
+        let (vault, code) = Vault::create("the first passphrase").unwrap();
+        let old = vault.encrypt("backup", b"history").unwrap();
+        let old_header = vault.header().clone();
+        let renewed = vault.rewrap("the second passphrase").unwrap();
+        let header = renewed.header().clone();
+        assert!(header.unlock("the first passphrase").is_err());
+        let unlocked = header.unlock("the second passphrase").unwrap();
+        assert!(header.recover(&code).is_ok());
+        assert_eq!(
+            &*unlocked
+                .with_header(old_header)
+                .decrypt("backup", &old)
+                .unwrap(),
+            b"history"
+        );
     }
 }

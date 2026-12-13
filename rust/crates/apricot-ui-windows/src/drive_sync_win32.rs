@@ -121,6 +121,9 @@ unsafe fn with_sync(
         state.modal_open = previous_modal;
         state.drive_sync = Some(sync);
     }
+    if !previous_modal {
+        super::resume_deferred_window_work(window);
+    }
 }
 
 /// Main menu Sync and backups, `open_drive_sync`.
@@ -169,17 +172,26 @@ unsafe fn apply(window: HWND, report: &Report) {
     if report.settings_changed() {
         super::apply_integrations(window);
         let _ = super::apply_global_shortcuts(window);
-        let _ = PostMessageW(
-            Some(window),
-            super::WM_APPLY_AUDIO_PROCESSING,
-            WPARAM(0),
-            LPARAM(0),
-        );
+        // As after Settings: the synced equalizer replaces the player's own.
+        if let Some(state) = state_mut(window) {
+            state.application.set_player_equalizer(None);
+        }
+        for (message, force) in [
+            (super::WM_APPLY_GLOBAL_EQUALIZER, 1),
+            (super::WM_APPLY_AUDIO_PROCESSING, 0),
+        ] {
+            let _ = PostMessageW(Some(window), message, WPARAM(force), LPARAM(0));
+        }
     }
     let Some(state) = state_mut(window) else {
         return;
     };
-    if !report.files.is_empty() && state.view == MainView::MainMenu {
+    // Only a menu that really changed is rebuilt: rebuilding the focused
+    // list makes the screen reader read the item again.
+    if !report.files.is_empty()
+        && state.view == MainView::MainMenu
+        && state.application.main_menu_model() != state.model
+    {
         refresh_main_menu(state, MainMenuSelection::Preserve);
     }
     if let Some(message) = &report.message {
