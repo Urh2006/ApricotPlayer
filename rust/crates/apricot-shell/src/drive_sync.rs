@@ -205,8 +205,15 @@ const LEGACY_FILES: [&str; 9] = [
 fn adopt_legacy_files(root: &Path, legacy: &Path) {
     for name in LEGACY_FILES {
         let (current, old) = (root.join(name), legacy.join(name));
-        if !current.exists() && old.is_file() {
-            let _ = std::fs::copy(&old, &current);
+        if current.exists() || old.is_symlink() || !old.is_file() {
+            continue;
+        }
+        // Only valid JSON, written whole, so a failed copy never hides the
+        // legacy file behind a damaged current one.
+        if let Ok(bytes) = std::fs::read(&old)
+            && serde_json::from_slice::<serde_json::Value>(&bytes).is_ok()
+        {
+            let _ = apricot_storage::write_bytes_atomic(&current, &bytes);
         }
     }
 }
@@ -2158,13 +2165,14 @@ impl crate::Shell {
         if report.stations_changed() {
             self.sources.invalidate_synced_lists();
         }
-        if report.settings_changed() {
-            self.apply_integrations();
-            self.apply_audio_processing_to_player(ui);
-        }
+        // The equalizer goes before audio processing, as in Settings.
         if report.equalizer_changed {
             self.application.set_player_equalizer(None);
             self.apply_player_equalizer(ui);
+        }
+        if report.settings_changed() {
+            self.apply_integrations();
+            self.apply_audio_processing_to_player(ui);
         }
         // Only a menu that really changed is rebuilt: rebuilding the focused
         // table makes VoiceOver read the row again.
@@ -2221,6 +2229,7 @@ mod tests {
         let (root, legacy) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         std::fs::write(legacy.path().join("favorites.json"), "[1]").unwrap();
         std::fs::write(legacy.path().join("history.json"), "[2]").unwrap();
+        std::fs::write(legacy.path().join("bookmarks.json"), "[damaged").unwrap();
         std::fs::write(legacy.path().join("settings.json"), "{}").unwrap();
         std::fs::write(root.path().join("history.json"), "[3]").unwrap();
         adopt_legacy_files(root.path(), legacy.path());
@@ -2228,6 +2237,7 @@ mod tests {
         assert_eq!(read("favorites.json"), "[1]");
         assert_eq!(read("history.json"), "[3]");
         assert!(!root.path().join("settings.json").exists());
+        assert!(!root.path().join("bookmarks.json").exists());
         assert!(legacy_folder(root.path()).is_none());
     }
 

@@ -1194,15 +1194,38 @@ mod tests {
             "playlists.json",
             &json!([{"title": "Mix", "items": [song, private]}]),
         );
+        let (a, _) = run(a, a_root, &drive, &Job::Sync);
+        assert_eq!(
+            read_json(a_root, "playlists.json")[0]["items"][1]["title"],
+            "TV"
+        );
+        let (b, _) = run(b, b_root, &drive, &Job::Sync);
+        let mix = &read_json(b_root, "playlists.json")[0];
+        assert_eq!(mix["title"], "Mix");
+        assert_eq!(mix["items"].as_array().unwrap().len(), 1);
+
+        // Another device's edit, and then its deletion, never take the
+        // private entry away from the device that holds it.
+        let mut edited = read_json(b_root, "playlists.json");
+        edited[0]["items"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"kind": "youtube", "title": "Second",
+                         "url": "https://www.youtube.com/watch?v=second"}));
+        write_json(b_root, "playlists.json", &edited);
+        let (b, _) = run(b, b_root, &drive, &Job::Sync);
+        let (a, _) = run(a, a_root, &drive, &Job::Sync);
+        let held = read_json(a_root, "playlists.json");
+        assert_eq!(held.as_array().unwrap().len(), 1);
+        assert_eq!(held[0]["items"][1]["title"], "TV");
+        write_json(b_root, "playlists.json", &json!([]));
+        let _ = run(b, b_root, &drive, &Job::Sync);
+        let (a, _) = run(a, a_root, &drive, &Job::Sync);
         let _ = run(a, a_root, &drive, &Job::Sync);
         assert_eq!(
             read_json(a_root, "playlists.json")[0]["items"][1]["title"],
             "TV"
         );
-        let _ = run(b, b_root, &drive, &Job::Sync);
-        let mix = &read_json(b_root, "playlists.json")[0];
-        assert_eq!(mix["title"], "Mix");
-        assert_eq!(mix["items"].as_array().unwrap().len(), 1);
     }
 
     /// A new password, encryption off and on, and a file written while the

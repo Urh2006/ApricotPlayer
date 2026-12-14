@@ -501,13 +501,18 @@ impl Profile {
             }
             let mut kept = Vec::new();
             for row in rows(doc, part)?.into_iter().flatten() {
-                // A row that cannot sync as it is now is known by its last
-                // synced value (see `load`).
-                let id = match maps.project(part, row) {
-                    Some(v) => identity(part, &v),
-                    None => identity(part, row).filter(|id| before.contains_key(id)),
+                let Some(v) = maps.project(part, row) else {
+                    // A row that cannot sync as it is now stays as it is,
+                    // even when another device edited or deleted the synced
+                    // version: replacing it would drop its private entries.
+                    // Its synced version is never added beside it.
+                    if let Some(id) = identity(part, row).filter(|id| before.contains_key(id)) {
+                        after.remove(&id);
+                    }
+                    kept.push(row.clone());
+                    continue;
                 };
-                let Some(id) = id else {
+                let Some(id) = identity(part, &v) else {
                     kept.push(row.clone());
                     continue;
                 };
