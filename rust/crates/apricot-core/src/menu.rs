@@ -102,6 +102,10 @@ pub const CUSTOMIZABLE_MAIN_MENU: &[MainMenuDefinition] = &[
         label_key: "folder_converter",
     },
     MainMenuDefinition {
+        action_id: "drive_sync",
+        label_key: "drive_sync",
+    },
+    MainMenuDefinition {
         action_id: "diagnostic_report",
         label_key: "copy_diagnostic_report",
     },

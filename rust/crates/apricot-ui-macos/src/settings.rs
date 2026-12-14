@@ -1451,6 +1451,7 @@ impl SettingsWindow {
             SettingsCommand::RecordingSettings => self.defer_global_action("recording_settings"),
             SettingsCommand::OpenIntegrations
             | SettingsCommand::GlobalShortcuts
+            | SettingsCommand::DriveSync
             | SettingsCommand::ExportSettings
             | SettingsCommand::ImportSettings
             | SettingsCommand::ExportBookmarks

@@ -68,6 +68,8 @@ pub struct ControllerIvars {
     rss_timer: RefCell<Option<Retained<NSTimer>>>,
     subscription_timer: RefCell<Option<Retained<NSTimer>>>,
     app_update_timer: RefCell<Option<Retained<NSTimer>>>,
+    /// Google Drive sync (`apricot_shell::drive_sync`).
+    drive_sync_timer: RefCell<Option<Retained<NSTimer>>>,
     /// Windows `tray_icon_added`: the menu bar item.
     status_item: RefCell<Option<crate::status_item::StatusItem>>,
     download_progress: RefCell<Option<Retained<crate::download_progress::ProgressWindow>>>,
@@ -438,6 +440,12 @@ define_class!(
             self.with_shell(|shell, ui| shell.refresh_all_rss_feeds_background(ui));
         }
 
+        /// Windows `drive_sync::TIMER_ID`.
+        #[unsafe(method(driveSyncTimer:))]
+        fn drive_sync_timer(&self, _timer: Option<&AnyObject>) {
+            self.with_shell(|shell, ui| shell.drive_sync_tick(ui));
+        }
+
         #[unsafe(method(screenButton:))]
         fn screen_button(&self, sender: Option<&AnyObject>) {
             let tag = sender
@@ -508,6 +516,7 @@ impl MainWindowController {
             rss_timer: RefCell::new(None),
             subscription_timer: RefCell::new(None),
             app_update_timer: RefCell::new(None),
+            drive_sync_timer: RefCell::new(None),
             status_item: RefCell::new(None),
             download_progress: RefCell::new(None),
             held_key: Cell::new(None),
@@ -2465,13 +2474,15 @@ impl ShellUi for MacUi<'_> {
         let previous = window.as_ref().and_then(|window| window.firstResponder());
         let alert = NSAlert::new(self.controller.mtm());
         alert.setMessageText(&NSString::from_str(message));
-        alert.addButtonWithTitle(&NSString::from_str(yes));
+        // No comes first so Return answers No, as `MB_DEFBUTTON2` does on
+        // Windows: these questions guard overwrites and deletions.
         alert.addButtonWithTitle(&NSString::from_str(no));
+        alert.addButtonWithTitle(&NSString::from_str(yes));
         let answer = alert.runModal();
         if let (Some(window), Some(previous)) = (window, previous) {
             window.makeFirstResponder(Some(&previous));
         }
-        answer == objc2_app_kit::NSAlertFirstButtonReturn
+        answer == objc2_app_kit::NSAlertSecondButtonReturn
     }
 
     fn confirm_spotify_history(
@@ -2691,6 +2702,29 @@ impl ShellUi for MacUi<'_> {
         };
         run_in_modal_loops(&rss);
         *timer = Some(rss);
+    }
+
+    fn set_drive_sync_timer(&mut self, active: bool) {
+        let mut timer = self.controller.ivars().drive_sync_timer.borrow_mut();
+        if let Some(timer) = timer.take() {
+            timer.invalidate();
+        }
+        if !active {
+            return;
+        }
+        // SAFETY: the controller implements `driveSyncTimer:` and outlives
+        // the timer, which is invalidated when it is replaced. It is not
+        // added to the modal run loop modes: results wait for the dialog.
+        let sync = unsafe {
+            NSTimer::scheduledTimerWithTimeInterval_target_selector_userInfo_repeats(
+                apricot_shell::drive_sync::TICK_SECONDS,
+                self.controller.as_ref(),
+                sel!(driveSyncTimer:),
+                None,
+                true,
+            )
+        };
+        *timer = Some(sync);
     }
 
     fn set_subscription_timer(&mut self, interval_seconds: Option<f64>) {

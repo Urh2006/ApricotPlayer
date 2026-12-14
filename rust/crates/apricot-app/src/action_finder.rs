@@ -125,6 +125,8 @@ impl ActionFinderModel {
             labels.item("playback_queue", "open_playback_queue"),
             labels.plain("file_converter", "file_converter"),
             labels.plain("folder_converter", "folder_converter"),
+            labels.item("drive_sync", "open_drive_sync"),
+            labels.item("shortcut_drive_sync_now", "drive_sync_now"),
             labels.item("copy_diagnostic_report", "copy_diagnostic_report"),
             labels.item("settings", "open_settings"),
         ];
@@ -291,6 +293,8 @@ mod tests {
                 "open_playback_queue",
                 "file_converter",
                 "folder_converter",
+                "open_drive_sync",
+                "drive_sync_now",
                 "copy_diagnostic_report",
                 "open_settings",
                 "open_history",
@@ -322,7 +326,8 @@ mod tests {
         ] {
             assert!(!ids.contains(&id), "{id}");
         }
-        assert_eq!(ids.len(), 25);
+        // 2.3: Sync and backups and Sync now (Google Drive).
+        assert_eq!(ids.len(), 27);
     }
 
     #[test]

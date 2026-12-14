@@ -113,6 +113,8 @@ use windows::{
 mod audiovault;
 #[path = "backups_win32.rs"]
 mod backups;
+#[path = "drive_sync_win32.rs"]
+mod drive_sync;
 #[path = "file_operations_win32.rs"]
 mod file_operations;
 #[path = "playback_features_win32.rs"]
@@ -802,6 +804,8 @@ struct WindowState {
     spotify_search_controls: spotify_browse::SearchControls,
     audiovault: audiovault::AudiovaultState,
     my_youtube: youtube_account::MyYoutubeState,
+    /// Google Drive sync; taken out while one of its dialogs runs.
+    drive_sync: Option<apricot_shell::drive_sync::DriveSync>,
     spotify: spotify::SpotifyState,
     spotify_browse: spotify_browse::BrowseState,
 }
@@ -908,6 +912,7 @@ unsafe fn run_win32(application: Application, version: &str, start_hidden: bool)
     refresh_rss_feeds_on_startup(window);
     configure_app_update_timer(window);
     schedule_startup_update_checks(window);
+    drive_sync::start(window);
     start_integrations(window);
     if !start_hidden {
         show_recording_notice(window);
@@ -1319,6 +1324,10 @@ unsafe extern "system" fn window_proc(
             LRESULT(0)
         }
         WM_SHOW_DOWNLOAD_DETAILS => show_download_progress_details(window),
+        WM_TIMER if wparam.0 == drive_sync::TIMER_ID => {
+            drive_sync::tick(window);
+            LRESULT(0)
+        }
         WM_TIMER if wparam.0 == YOUTUBE_TIMER_ID => {
             poll_youtube_runtime(window);
             LRESULT(0)
@@ -1522,6 +1531,9 @@ unsafe extern "system" fn window_proc(
                 if let Some(notice) = state.source_tools.finish_recording(&catalog) {
                     apricot_shell::save_recording_notice(&mut state.application, &notice);
                 }
+                // The last sync after everything else is saved, so it sees
+                // the position and nothing overwrites what it writes.
+                drive_sync::shutdown(window, &mut state);
                 for cancellation in state.download_cancellations.values() {
                     cancellation.store(true, AtomicOrdering::Release);
                 }
@@ -2338,6 +2350,7 @@ unsafe fn create_controls(
         status,
         announcer: crate::announcement_win32::WindowsAnnouncer::new(status),
         model,
+        drive_sync: Some(drive_sync::new_state(&application)),
         application,
         settings_open: false,
         source_tools: apricot_shell::sources::SourcesController::default(),
@@ -4173,6 +4186,10 @@ unsafe fn activate_main_menu_item(window: HWND) {
     }
     if item_id == "my_youtube" {
         youtube_account::show(window);
+        return;
+    }
+    if item_id == "drive_sync" {
+        drive_sync::show(window);
         return;
     }
     if item_id == "sleep_timer" {
@@ -14610,6 +14627,8 @@ unsafe fn activate_action(window: HWND, action_id: &str) {
         "cancel_conversion" => cancel_conversions(window),
         "file_converter" => show_converter(window, false),
         "folder_converter" => show_converter(window, true),
+        "open_drive_sync" => drive_sync::show(window),
+        "drive_sync_now" => drive_sync::sync_now(window),
         // Beta 17: they act only on a Spotify song (spotify::transport).
         "spotify_first_track" | "spotify_last_track" => {}
         _ => announce_unimplemented_action(window, action_id),

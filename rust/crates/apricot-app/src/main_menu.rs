@@ -326,6 +326,7 @@ fn shortcut_action_id(menu_id: &str) -> Option<&'static str> {
         "notification_center" => Some("new_subscription_videos"),
         "history" => Some("open_history"),
         "rss_feeds" => Some("open_podcasts_rss"),
+        "drive_sync" => Some("open_drive_sync"),
         "diagnostic_report" => Some("copy_diagnostic_report"),
         _ => None,
     }
@@ -398,9 +399,9 @@ mod tests {
             &BTreeMap::new(),
         );
         assert_eq!(model.accessible_name, "Main menu");
-        // 16 Python items plus Spotify, My YouTube, Radio, IPTV, Recording
-        // and Sleep timer.
-        assert_eq!(model.items.len(), 23);
+        // 16 Python items plus Spotify, My YouTube, Radio, IPTV, Recording,
+        // Sleep timer and Sync and backups.
+        assert_eq!(model.items.len(), 24);
         assert_eq!(model.items[0].id, "search");
         assert!(
             model.items[0]
@@ -480,7 +481,7 @@ mod tests {
             true,
             &BTreeMap::new(),
         );
-        assert_eq!(model.items.len(), 27);
+        assert_eq!(model.items.len(), 28);
         assert!(model.items[0].label.starts_with("Current downloads (3)"));
         assert!(model.items[1].label.starts_with("Playback queue (2)"));
     }

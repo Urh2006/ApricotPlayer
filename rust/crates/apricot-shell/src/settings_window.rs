@@ -336,7 +336,7 @@ fn cookie_profile_options(
 /// The Settings window's state in the shell (Windows `settings_open`).
 #[derive(Default)]
 pub(crate) struct SettingsState {
-    open: bool,
+    pub(crate) open: bool,
     /// Windows `saved_spotify_settings` when the window opened.
     spotify_before: Option<apricot_spotify::settings::SpotifySettings>,
     /// Recording fields changed since the last Save.

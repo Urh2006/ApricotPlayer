@@ -70,6 +70,10 @@ jobs:
           # stable across updates (Keychain); see build_macos_app.sh.
           MACOS_SIGNING_P12: ${{ secrets.MACOS_SIGNING_P12 }}
           MACOS_SIGNING_PASSWORD: ${{ secrets.MACOS_SIGNING_PASSWORD }}
+          # Google Drive sync: the registered macOS desktop client. Without
+          # these secrets the build runs, and sync reports it is unavailable.
+          APRICOT_GOOGLE_CLIENT_ID: ${{ secrets.APRICOT_GOOGLE_CLIENT_ID_MACOS }}
+          APRICOT_GOOGLE_CLIENT_SECRET: ${{ secrets.APRICOT_GOOGLE_CLIENT_SECRET_MACOS }}
         run: |
           test "$(uname -m)" = arm64
           if [ "$RELEASE_IDENTITY" = true ]; then

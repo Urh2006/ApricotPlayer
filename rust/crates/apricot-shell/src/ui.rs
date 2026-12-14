@@ -418,6 +418,11 @@ pub trait ShellUi {
     /// `LOCAL_FOLDER_TIMER_ID` and the other work timers).
     fn set_background_polling(&mut self, active: bool);
 
+    /// Starts or stops the Google Drive sync timer, which calls
+    /// [`crate::Shell::drive_sync_tick`] every
+    /// [`crate::drive_sync::TICK_SECONDS`] outside modal dialogs.
+    fn set_drive_sync_timer(&mut self, _active: bool) {}
+
     /// Windows `restore_from_tray`: shows and activates the window.
     fn restore(&mut self);
 
