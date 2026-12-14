@@ -506,7 +506,7 @@ impl Profile {
                     // even when another device edited or deleted the synced
                     // version: replacing it would drop its private entries.
                     // Its synced version is never added beside it.
-                    if let Some(id) = identity(part, row).filter(|id| before.contains_key(id)) {
+                    if let Some(id) = identity(part, row) {
                         after.remove(&id);
                     }
                     kept.push(row.clone());

@@ -1219,13 +1219,28 @@ mod tests {
         assert_eq!(held.as_array().unwrap().len(), 1);
         assert_eq!(held[0]["items"][1]["title"], "TV");
         write_json(b_root, "playlists.json", &json!([]));
-        let _ = run(b, b_root, &drive, &Job::Sync);
+        let (b, _) = run(b, b_root, &drive, &Job::Sync);
         let (a, _) = run(a, a_root, &drive, &Job::Sync);
-        let _ = run(a, a_root, &drive, &Job::Sync);
+        let (a, _) = run(a, a_root, &drive, &Job::Sync);
         assert_eq!(
             read_json(a_root, "playlists.json")[0]["items"][1]["title"],
             "TV"
         );
+        // The deletion stays a deletion elsewhere, and a new playlist of the
+        // same name never appears twice beside the held one.
+        let (b, _) = run(b, b_root, &drive, &Job::Sync);
+        assert_eq!(read_json(b_root, "playlists.json"), json!([]));
+        write_json(
+            b_root,
+            "playlists.json",
+            &json!([{"title": "Mix", "items": []}]),
+        );
+        let _ = run(b, b_root, &drive, &Job::Sync);
+        let (a, _) = run(a, a_root, &drive, &Job::Sync);
+        let _ = run(a, a_root, &drive, &Job::Sync);
+        let held = read_json(a_root, "playlists.json");
+        assert_eq!(held.as_array().unwrap().len(), 1);
+        assert_eq!(held[0]["items"][1]["title"], "TV");
     }
 
     /// A new password, encryption off and on, and a file written while the
