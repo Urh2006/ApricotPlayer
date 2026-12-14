@@ -135,6 +135,8 @@ type Signature = Vec<Option<(u64, SystemTime)>>;
 /// The sync state of one window.
 pub struct DriveSync {
     root: PathBuf,
+    /// The legacy profile the application falls back to, if any.
+    legacy: Option<PathBuf>,
     loaded: bool,
     /// `None` until Google Drive is connected on this device.
     state: Option<State>,
@@ -181,6 +183,38 @@ fn changed_besides(before: &Signature, now: &Signature, written: &[String]) -> b
         .any(|(name, (a, b))| {
             a != b && *name != "notifications.json" && !written.iter().any(|w| w == name)
         })
+}
+
+/// Collections the application still reads from the legacy profile while
+/// the current file is missing (see `configure_*` in `main.rs`).
+const LEGACY_FILES: [&str; 9] = [
+    "favorites.json",
+    "history.json",
+    "notifications.json",
+    "subscriptions.json",
+    "rss_feeds.json",
+    "playlists.json",
+    "bookmarks.json",
+    "playback_positions.json",
+    "playback_queue.json",
+];
+
+/// Copies each legacy collection the application is showing into the
+/// current profile, so the sync reads what the user sees instead of an empty
+/// list and never hides the legacy data behind a new current file.
+fn adopt_legacy_files(root: &Path, legacy: &Path) {
+    for name in LEGACY_FILES {
+        let (current, old) = (root.join(name), legacy.join(name));
+        if !current.exists() && old.is_file() {
+            let _ = std::fs::copy(&old, &current);
+        }
+    }
+}
+
+/// The legacy profile beside `root`, when `root` is this build's data folder.
+fn legacy_folder(root: &Path) -> Option<PathBuf> {
+    let paths = apricot_platform::discover_app_paths().ok()?;
+    (paths.app_data == root).then_some(paths.legacy_app_data)
 }
 
 fn signature(root: &Path) -> Signature {
@@ -317,6 +351,7 @@ impl DriveSync {
     #[must_use]
     pub fn new(root: PathBuf) -> Self {
         Self {
+            legacy: legacy_folder(&root),
             root,
             loaded: false,
             state: None,
@@ -379,6 +414,9 @@ impl DriveSync {
             Job::Connect { cancel, .. } => Arc::clone(cancel),
             _ => Arc::new(AtomicBool::new(false)),
         };
+        if let Some(legacy) = &self.legacy {
+            adopt_legacy_files(&self.root, legacy);
+        }
         let (sender, receiver) = mpsc::channel();
         let root = self.root.clone();
         std::thread::spawn(move || {
@@ -2176,6 +2214,21 @@ mod tests {
         let ids: BTreeSet<String> = Category::ALL.into_iter().map(category_id).collect();
         assert_eq!(ids.len(), Category::ALL.len());
         assert!(ids.contains("category_mainmenu"));
+    }
+
+    #[test]
+    fn legacy_collections_are_copied_only_where_the_current_file_is_missing() {
+        let (root, legacy) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        std::fs::write(legacy.path().join("favorites.json"), "[1]").unwrap();
+        std::fs::write(legacy.path().join("history.json"), "[2]").unwrap();
+        std::fs::write(legacy.path().join("settings.json"), "{}").unwrap();
+        std::fs::write(root.path().join("history.json"), "[3]").unwrap();
+        adopt_legacy_files(root.path(), legacy.path());
+        let read = |name| std::fs::read_to_string(root.path().join(name)).unwrap();
+        assert_eq!(read("favorites.json"), "[1]");
+        assert_eq!(read("history.json"), "[3]");
+        assert!(!root.path().join("settings.json").exists());
+        assert!(legacy_folder(root.path()).is_none());
     }
 
     #[test]

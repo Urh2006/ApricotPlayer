@@ -108,10 +108,18 @@ fn public_url(text: &str) -> bool {
     {
         return false;
     }
-    !matches!(
+    if matches!(
         url.path().split('/').nth(1),
         Some("live" | "series" | "movie" | "get.php" | "player_api.php" | "xmltv.php")
-    )
+    ) {
+        return false;
+    }
+    // The Xtream form `/live/USER/PASS/123.ts` at any depth, as
+    // `apricot_core::media::url_carries_login` treats it.
+    let segments: Vec<_> = url.path().split('/').skip(1).collect();
+    !segments.iter().enumerate().any(|(index, segment)| {
+        matches!(*segment, "live" | "movie" | "series" | "timeshift") && segments.len() >= index + 4
+    })
 }
 fn pick(value: &Value, keys: &str) -> Option<Value> {
     let obj = value.as_object()?;
@@ -390,10 +398,20 @@ impl Profile {
                     continue;
                 }
                 for row in rows {
-                    if let Some(v) = maps.project(part, row)
-                        && let Some(id) = identity(part, &v)
+                    if let Some(v) = maps.project(part, row) {
+                        if let Some(id) = identity(part, &v) {
+                            out.entry(id).or_insert(v);
+                        }
+                    } else if let Some(id) = identity(part, row)
+                        && let Some(value) = base
+                            .get(&part.category)
+                            .and_then(|records| records.get(&id))
+                            .and_then(|record| record.value.clone())
                     {
-                        out.entry(id).or_insert(v);
+                        // A row that can no longer sync as it is now, such
+                        // as a playlist with a private address, is not a
+                        // deletion: it keeps what was synced from it.
+                        out.entry(id).or_insert(value);
                     }
                 }
             }
@@ -483,7 +501,13 @@ impl Profile {
             }
             let mut kept = Vec::new();
             for row in rows(doc, part)?.into_iter().flatten() {
-                let Some(id) = maps.project(part, row).and_then(|v| identity(part, &v)) else {
+                // A row that cannot sync as it is now is known by its last
+                // synced value (see `load`).
+                let id = match maps.project(part, row) {
+                    Some(v) => identity(part, &v),
+                    None => identity(part, row).filter(|id| before.contains_key(id)),
+                };
+                let Some(id) = id else {
                     kept.push(row.clone());
                     continue;
                 };
@@ -654,5 +678,29 @@ impl Changes {
             done.push(name);
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::public_url;
+
+    #[test]
+    fn addresses_with_iptv_logins_never_sync() {
+        for private in [
+            "http://tv.example.com/live/user/pass/1.ts",
+            "http://tv.example.com/iptv/live/user/pass/1.ts",
+            "http://tv.example.com/timeshift/user/pass/60/2024/1.ts",
+            "http://tv.example.com/get.php",
+            "http://user:pass@tv.example.com/stream",
+        ] {
+            assert!(!public_url(private), "{private}");
+        }
+        for public in [
+            "https://www.youtube.com/watch?v=abc",
+            "https://example.com/podcast/feed.xml",
+        ] {
+            assert!(public_url(public), "{public}");
+        }
     }
 }

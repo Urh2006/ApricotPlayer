@@ -1171,6 +1171,40 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_private_entry_keeps_its_playlist_on_every_device() {
+        let (a_root, b_root) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (a_root, b_root) = (a_root.path(), b_root.path());
+        let song = json!({"kind": "youtube", "title": "Song",
+                          "url": "https://www.youtube.com/watch?v=song"});
+        write_json(
+            a_root,
+            "playlists.json",
+            &json!([{"title": "Mix", "items": [song.clone()]}]),
+        );
+        let drive = Fake::default();
+        let (a, b) = pair(a_root, b_root, &drive, |state| {
+            state.prefs.enabled = BTreeSet::from([Category::Playlists]);
+        });
+        assert_eq!(read_json(b_root, "playlists.json")[0]["title"], "Mix");
+        let private = json!({"kind": "iptv", "title": "TV",
+                             "url": "http://tv.example.com/live/user/pass/1.ts"});
+        write_json(
+            a_root,
+            "playlists.json",
+            &json!([{"title": "Mix", "items": [song, private]}]),
+        );
+        let _ = run(a, a_root, &drive, &Job::Sync);
+        assert_eq!(
+            read_json(a_root, "playlists.json")[0]["items"][1]["title"],
+            "TV"
+        );
+        let _ = run(b, b_root, &drive, &Job::Sync);
+        let mix = &read_json(b_root, "playlists.json")[0];
+        assert_eq!(mix["title"], "Mix");
+        assert_eq!(mix["items"].as_array().unwrap().len(), 1);
+    }
+
     /// A new password, encryption off and on, and a file written while the
     /// new password reached Google Drive.
     #[cfg(windows)]

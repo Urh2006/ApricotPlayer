@@ -2474,13 +2474,15 @@ impl ShellUi for MacUi<'_> {
         let previous = window.as_ref().and_then(|window| window.firstResponder());
         let alert = NSAlert::new(self.controller.mtm());
         alert.setMessageText(&NSString::from_str(message));
-        alert.addButtonWithTitle(&NSString::from_str(yes));
+        // No comes first so Return answers No, as `MB_DEFBUTTON2` does on
+        // Windows: these questions guard overwrites and deletions.
         alert.addButtonWithTitle(&NSString::from_str(no));
+        alert.addButtonWithTitle(&NSString::from_str(yes));
         let answer = alert.runModal();
         if let (Some(window), Some(previous)) = (window, previous) {
             window.makeFirstResponder(Some(&previous));
         }
-        answer == objc2_app_kit::NSAlertFirstButtonReturn
+        answer == objc2_app_kit::NSAlertSecondButtonReturn
     }
 
     fn confirm_spotify_history(
