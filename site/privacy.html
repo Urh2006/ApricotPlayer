@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Privacy policy: ApricotPlayer</title>
+  <meta name="description" content="How ApricotPlayer handles your data, including the data it stores in your Google Drive when you turn on sync and backups.">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <a class="skip" href="#content">Skip to content</a>
+  <header>
+    <a class="brand" href="./">ApricotPlayer</a>
+    <nav aria-label="Site">
+      <ul>
+        <li><a href="./">Home</a></li>
+        <li><a href="privacy.html" aria-current="page">Privacy policy</a></li>
+        <li><a href="https://github.com/Urh2006/ApricotPlayer">Source code</a></li>
+      </ul>
+    </nav>
+  </header>
+
+  <main id="content">
+    <h1>Privacy policy</h1>
+    <p>Effective 14 December 2026.</p>
+    <p>ApricotPlayer is a desktop media player for Windows and macOS. This policy explains what data the app keeps, what it sends and where, and how you can remove it. In short: ApricotPlayer has no server and no user accounts, and the developer never receives your data.</p>
+
+    <h2>Data kept on your computer</h2>
+    <p>ApricotPlayer saves your settings, favorites, playlists, history, bookmarks, playback positions, subscriptions, podcast feeds and similar data in your user profile: <code>%APPDATA%\ApricotPlayer</code> on Windows and <code>~/Library/Application Support/ApricotPlayer</code> on Mac. This data stays on your computer unless you turn on Google Drive sync, described below.</p>
+    <p>ApricotPlayer does not collect analytics, usage statistics or crash reports, and it shows no advertising.</p>
+
+    <h2>Services the app contacts</h2>
+    <p>ApricotPlayer connects to online services only to do what you ask: searching and playing YouTube, SoundCloud and Spotify, loading the podcasts, radio and IPTV sources you choose, and checking GitHub for app updates. Those services receive the requests needed for that, under their own privacy policies. ApricotPlayer does not send them anything else.</p>
+
+    <h2 id="google">Google Drive sync and backups</h2>
+    <p>Sync and backups through Google Drive are optional and off until you connect your Google account in the app.</p>
+
+    <h3>What ApricotPlayer can access</h3>
+    <p>When you connect, ApricotPlayer asks Google for these two permissions and no others:</p>
+    <ul>
+      <li><strong>Its own app folder</strong> (<code>drive.appdata</code>): a hidden folder in your Google Drive that only ApricotPlayer can see. It holds the shared sync data.</li>
+      <li><strong>Files it creates</strong> (<code>drive.file</code>): the folder <em>ApricotPlayer Backups</em> and the backup files in it.</li>
+    </ul>
+    <p>ApricotPlayer cannot see, open, change or delete any other file in your Google Drive. It does not read your name, email address, contacts or any other Google account data.</p>
+
+    <h3>What it stores in your Google Drive</h3>
+    <ul>
+      <li>The categories you choose to sync: settings, favorites, history, playlists, playback positions, bookmarks, subscriptions, podcasts, the playback queue, notifications and stations.</li>
+      <li>The names of your connected devices, so you can approve a new computer from one you already use. The suggested name is the computer's name; you can change it.</li>
+      <li>Backups of the same data, created when you ask for one or on the automatic schedule you set.</li>
+    </ul>
+    <p>Your media files are never uploaded. Web addresses that contain a login, password or token, and local addresses such as <code>localhost</code>, IP addresses and <code>.local</code> names, stay on your computer. Settings sync only from a fixed list of ordinary preferences; passwords, sign-ins and cookies for other services are never synced.</p>
+
+    <h3>Encryption</h3>
+    <p>Encryption is on by default. ApricotPlayer encrypts your data on your computer (Argon2id and XChaCha20-Poly1305) before uploading it, with a password and a recovery key that only you have. Neither Google nor the developer can read encrypted data, and it cannot be recovered without your password or recovery key. If you turn encryption off, your data is stored unencrypted in your own Google Drive, where it remains private to your Google account.</p>
+
+    <h3>How your Google sign-in is kept</h3>
+    <p>ApricotPlayer signs in through Google's own sign-in page in your browser; it never sees your Google password. The sign-in it receives is stored protected on your computer: encrypted for your Windows user account on Windows, and in the Keychain on Mac. Your sync password is stored in the same way.</p>
+
+    <h3>How Google data is used and shared</h3>
+    <p>ApricotPlayer uses the data it reads from your Google Drive only to sync and restore your own ApricotPlayer data on your own computers. Data goes directly between your computers and Google; it is not sent to the developer or any other party, not sold, not used for advertising, and not used to train AI or machine learning models.</p>
+    <p>ApricotPlayer's use and transfer of information received from Google APIs adheres to the <a href="https://developers.google.com/terms/api-services-user-data-policy">Google API Services User Data Policy</a>, including the Limited Use requirements.</p>
+
+    <h3>Removing your data</h3>
+    <ul>
+      <li><strong>Sync data:</strong> choose <em>Disconnect from Google Drive</em> in the app's <em>Sync and backups (Google Drive)</em> on each of your computers, then in Google Drive open <em>Settings</em>, <em>Manage apps</em>, find ApricotPlayer and choose <em>Delete hidden app data</em>.</li>
+      <li><strong>Backups:</strong> delete the folder <em>ApricotPlayer Backups</em> or any file in it in Google Drive.</li>
+      <li><strong>Access:</strong> remove ApricotPlayer's access at any time on your <a href="https://myaccount.google.com/connections">Google account's third-party connections page</a>.</li>
+      <li><strong>Your computer:</strong> use <em>Delete all ApricotPlayer data</em> in the app's settings, or delete the data folder named above.</li>
+    </ul>
+
+    <h2>Changes to this policy</h2>
+    <p>If this policy changes, the new version is published on this page with a new effective date.</p>
+
+    <h2>Contact</h2>
+    <p>Ask a question or report a privacy concern on the <a href="https://github.com/Urh2006/ApricotPlayer/issues">ApricotPlayer issue tracker</a>.</p>
+  </main>
+
+  <footer>
+    <p>ApricotPlayer is developed by <a href="https://github.com/Urh2006">Urh2006</a> on GitHub. <a href="./">Home</a>.</p>
+  </footer>
+</body>
+</html>
