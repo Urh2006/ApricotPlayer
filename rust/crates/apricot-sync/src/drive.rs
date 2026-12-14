@@ -32,8 +32,9 @@ pub struct Revision {
     pub id: String,
     pub etag: String,
     pub bytes: Vec<u8>,
-    /// Newer copies of the state file, deleted because two devices created
-    /// one at the same moment; a device that wrote one merges into this.
+    /// Newer copies of the state file, left by two devices that created one
+    /// at the same moment. They stay (Start over deletes them), so a device
+    /// that wrote one always recognises it and merges into this copy.
     pub superseded: Vec<String>,
 }
 pub trait Repository {
@@ -241,10 +242,7 @@ impl Repository for Drive {
         let Some(file) = states.next() else {
             return Ok(None);
         };
-        let superseded = states
-            .filter(|newer| self.delete(&newer.id).is_ok())
-            .map(|newer| newer.id)
-            .collect();
+        let superseded = states.map(|newer| newer.id).collect();
         let id = file.id;
         let etag = self.etag(&id)?;
         let bytes = self.download(&id)?;

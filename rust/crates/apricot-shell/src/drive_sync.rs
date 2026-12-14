@@ -160,6 +160,8 @@ pub struct DriveSync {
     /// That restore needs the password of then, or a yes to restore an
     /// unencrypted backup.
     restore_question: Option<Error>,
+    /// The profile files when the running job started.
+    job_signature: Option<Signature>,
     /// The message of the last finished sync.
     last_message: Option<&'static str>,
 }
@@ -168,6 +170,17 @@ fn now_local(date: DateTime<Utc>) -> String {
     date.with_timezone(&chrono::Local)
         .format("%Y-%m-%d %H:%M")
         .to_string()
+}
+
+/// A watched file other than the ones a job wrote (and the notices it
+/// adds) differs between two signatures.
+fn changed_besides(before: &Signature, now: &Signature, written: &[String]) -> bool {
+    WATCHED
+        .iter()
+        .zip(before.iter().zip(now))
+        .any(|(name, (a, b))| {
+            a != b && *name != "notifications.json" && !written.iter().any(|w| w == name)
+        })
 }
 
 fn signature(root: &Path) -> Signature {
@@ -180,7 +193,6 @@ fn signature(root: &Path) -> Signature {
         .collect()
 }
 
-/// The message key of an error (`apricot_sync::Error` displays its key).
 /// The synced equalizer settings, to tell whether a sync changed them.
 fn equalizer(application: &Application) -> Vec<Option<serde_json::Value>> {
     let settings = serde_json::to_value(application.settings()).unwrap_or_default();
@@ -203,6 +215,7 @@ const EQUALIZER_SETTINGS: [&str; 10] = [
     "audio_processing_v1",
 ];
 
+/// The message key of an error (`apricot_sync::Error` displays its key).
 fn error_text(catalog: &TranslationCatalog, error: Error) -> String {
     catalog.text(&error.to_string()).to_owned()
 }
@@ -321,6 +334,7 @@ impl DriveSync {
             show_recovery_key: false,
             restore: None,
             restore_question: None,
+            job_signature: None,
             last_message: None,
         }
     }
@@ -375,6 +389,7 @@ impl DriveSync {
             receiver,
             cancel,
         });
+        self.job_signature = Some(signature(&self.root));
         self.last_run = Some(Instant::now());
         self.next = None;
     }
@@ -539,8 +554,15 @@ impl DriveSync {
                 let attention = self.attention(application, catalog, &state);
                 self.adopt(state, &mut report);
                 // After the notices above, which write notifications.json,
-                // so they do not start another sync.
-                self.signature = Some(signature(&self.root));
+                // so they do not start another sync. A file the user changed
+                // while the job ran still counts as a change.
+                let now = signature(&self.root);
+                if let Some(before) = self.job_signature.take()
+                    && changed_besides(&before, &now, &files)
+                {
+                    self.change_seen = Some(Instant::now());
+                }
+                self.signature = Some(now);
                 report.files = files;
                 let repeated = self.last_message.replace(message) == Some(message);
                 if kind.spoken() || message != "drive_done" {
@@ -569,8 +591,13 @@ impl DriveSync {
                     let _ = state.save(&self.root);
                 }
                 match error {
-                    Error::Offline | Error::Concurrent => {
+                    Error::Offline => {
                         self.next = Some(Instant::now() + OFFLINE_RETRY);
+                    }
+                    // The changes are still to send, also at exit.
+                    Error::Concurrent => {
+                        self.next = Some(Instant::now() + OFFLINE_RETRY);
+                        self.change_seen = Some(Instant::now());
                     }
                     Error::Changed => {
                         self.change_seen = Some(Instant::now());
@@ -765,14 +792,14 @@ impl DriveSync {
         // device list Google Drive already has.
         match self.finished.take() {
             Some((_, Ok(outcome))) => {
-                // A sync that pushed everything leaves nothing pending;
-                // anything else (a restore, a reset, a write stopped by a
-                // changed file) is followed by the last sync.
-                let synced = outcome.message == "drive_done";
-                if !self.commit_at_exit(outcome) || !synced {
+                // A restore, a reset or a write stopped by a changed file is
+                // followed by the last sync.
+                let follow = matches!(outcome.message, "drive_restored" | "drive_reset");
+                if !self.commit_at_exit(outcome) || follow {
                     pending = true;
                 }
             }
+            Some((_, Err(Error::Concurrent | Error::Changed))) => pending = true,
             Some((
                 _,
                 Err(

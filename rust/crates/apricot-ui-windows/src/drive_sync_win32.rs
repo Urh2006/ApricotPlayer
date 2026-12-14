@@ -172,15 +172,10 @@ unsafe fn apply(window: HWND, report: &Report) {
     if report.settings_changed() {
         super::apply_integrations(window);
         let _ = super::apply_global_shortcuts(window);
-        let _ = PostMessageW(
-            Some(window),
-            super::WM_APPLY_AUDIO_PROCESSING,
-            WPARAM(0),
-            LPARAM(0),
-        );
     }
     // As after Settings: a synced equalizer replaces the player's own, but
-    // only when the equalizer itself changed.
+    // only when the equalizer itself changed; then audio processing, in the
+    // order Settings applies them.
     if report.equalizer_changed {
         if let Some(state) = state_mut(window) {
             state.application.set_player_equalizer(None);
@@ -189,6 +184,14 @@ unsafe fn apply(window: HWND, report: &Report) {
             Some(window),
             super::WM_APPLY_GLOBAL_EQUALIZER,
             WPARAM(1),
+            LPARAM(0),
+        );
+    }
+    if report.settings_changed() {
+        let _ = PostMessageW(
+            Some(window),
+            super::WM_APPLY_AUDIO_PROCESSING,
+            WPARAM(0),
             LPARAM(0),
         );
     }

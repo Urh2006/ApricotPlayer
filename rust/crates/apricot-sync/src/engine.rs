@@ -146,7 +146,9 @@ fn decode_backup(
             }
         })
         .ok_or(Error::BackupLocked)?;
-    Ok(serde_json::from_slice(&vault.decrypt(BACKUP, &data)?)?)
+    // The key opened the header: a failure now means a damaged backup.
+    let plain = vault.decrypt(BACKUP, &data).map_err(|_| Error::Invalid)?;
+    Ok(serde_json::from_slice(&plain)?)
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -330,10 +332,10 @@ impl State {
         };
         // A recovery key kept from before another device made a new key no
         // longer opens anything: never show it again.
+        // The credential store forgets it once this state is taken.
         if let (Some(code), Some(v)) = (&self.code, &vault)
-            && secret(code).is_ok_and(|code| v.header().recover(&code).is_err())
+            && !secret(code).is_ok_and(|code| v.header().recover(&code).is_ok())
         {
-            forget_protected(code);
             self.code = None;
         }
         let existing = cloud.devices.get(&self.device);
@@ -731,7 +733,8 @@ impl Outcome {
     }
     /// # Errors
     /// Fails when the profile files changed meanwhile or cannot be written;
-    /// [`Failed::state`] is then saved already and replaces the old state.
+    /// [`Failed::state`] then replaces the old state. It is `None` only for
+    /// a job that writes no profile file, which cannot fail this way.
     pub fn commit(self, root: &Path) -> Result<State, Failed> {
         let mut state = self.state;
         if let Err(error) = self.changes.apply(root) {
@@ -775,6 +778,8 @@ mod tests {
         state: RefCell<Option<(String, u32, Vec<u8>)>>,
         created: std::cell::Cell<u32>,
         copies: RefCell<Vec<(File, Vec<u8>)>>,
+        /// Newer duplicate state files that `read` reports beside the kept one.
+        superseded: RefCell<Vec<String>>,
     }
 
     impl Repository for Fake {
@@ -787,7 +792,7 @@ mod tests {
                     id: id.clone(),
                     etag: tag.to_string(),
                     bytes: bytes.clone(),
-                    superseded: vec![],
+                    superseded: self.superseded.borrow().clone(),
                 }))
         }
         fn publish(&self, revision: Option<&Revision>, data: Vec<u8>) -> Result<String, Error> {
@@ -915,6 +920,30 @@ mod tests {
         let (_, _) = run(a, a_root, &drive, &Job::Sync);
         let (_, _) = run(b, b_root, &drive, &Job::Sync);
         assert_eq!(favorites(b_root), BTreeSet::from(["a".into(), "b".into()]));
+    }
+
+    #[test]
+    fn a_device_on_a_duplicate_state_file_joins_the_oldest_copy() {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path();
+        let drive = Fake::default();
+        write_favorites(root, &["a"]);
+        let (state, _) = run(device("Windows"), root, &drive, &Job::Sync);
+        assert_eq!(state.remote_id.as_deref(), Some("state1"));
+        // Two devices created the state at once: Google Drive keeps the oldest
+        // file and this device's copy is the newer duplicate.
+        drive.state.borrow_mut().as_mut().unwrap().0 = "oldest".into();
+        drive.superseded.borrow_mut().push("state1".into());
+        let (state, message) = run(state, root, &drive, &Job::Sync);
+        assert_eq!(message, "drive_done");
+        assert_eq!(state.remote_id.as_deref(), Some("oldest"));
+
+        drive.superseded.borrow_mut().clear();
+        drive.state.borrow_mut().as_mut().unwrap().0 = "unrelated".into();
+        assert!(matches!(
+            state.execute(root, &drive, &Job::Sync, ""),
+            Err(Error::Replaced)
+        ));
     }
 
     #[test]
