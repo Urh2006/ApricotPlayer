@@ -2681,6 +2681,12 @@ impl ShellUi for MacUi<'_> {
         NSApplication::sharedApplication(self.controller.mtm()).isActive()
     }
 
+    fn modal_open(&self) -> bool {
+        NSApplication::sharedApplication(self.controller.mtm())
+            .modalWindow()
+            .is_some()
+    }
+
     fn set_rss_timer(&mut self, interval_seconds: Option<f64>) {
         let mut timer = self.controller.ivars().rss_timer.borrow_mut();
         if let Some(timer) = timer.take() {

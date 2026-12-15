@@ -84,7 +84,7 @@ pub(crate) enum MyYoutubeEvent {
 
 #[derive(Default)]
 pub(crate) struct MyYoutubeState {
-    edits: crate::youtube_edits::Edits,
+    pub(super) edits: crate::youtube_edits::Edits,
     rows: Vec<MyYoutubeEntry>,
     selected: Option<MyYoutubeEntry>,
     signing_in: Option<Arc<AtomicBool>>,
@@ -123,8 +123,13 @@ impl Shell {
 
     pub(crate) fn poll_youtube_edits(&mut self, ui: &mut dyn ShellUi) -> bool {
         use crate::youtube_edits::Response;
-        if !self.my_youtube.edits.busy() || self.settings_window.open || !ui.app_is_active() {
-            return self.my_youtube.edits.busy();
+        if !self.my_youtube.edits.busy() {
+            return false;
+        }
+        // AppKit runs the background timer inside modal loops. Keep the
+        // reply queued until we can present it and recheck the selection.
+        if self.settings_window.open || !ui.app_is_active() || ui.modal_open() {
+            return true;
         }
         match self.my_youtube.edits.poll(&self.application) {
             Some(Response::Message(key)) => ui.set_status(&self.text(key), true),

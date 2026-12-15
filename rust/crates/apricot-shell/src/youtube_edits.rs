@@ -155,6 +155,31 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_completed_playlist_request_waits_for_the_modal_to_close() {
+        let mut shell = crate::tests::keyboard::shell();
+        let mut ui = crate::tests::equalizer::Ui::default();
+        let (sender, receiver) = mpsc::channel();
+        shell.my_youtube.edits = Edits(Some(Pending {
+            target: Target {
+                video: "dQw4w9WgXcQ".into(),
+                title: "Video".into(),
+                fingerprint: "expired".into(),
+            },
+            receiver,
+        }));
+        sender.send(EditResult::Choose(vec![])).unwrap();
+        ui.modal_open = true;
+        assert!(shell.poll_youtube_edits(&mut ui));
+        assert!(ui.announcements.is_empty());
+        ui.modal_open = false;
+        // The stale session is detected only after the dialog closes.
+        assert!(!shell.poll_youtube_edits(&mut ui));
+        assert_eq!(ui.announcements, [shell.text("youtube_unconfirmed")]);
+        assert!(!shell.poll_youtube_edits(&mut ui));
+        assert_eq!(ui.announcements.len(), 1);
+    }
+
+    #[test]
     fn another_session_cannot_receive_an_old_playlist_picker() {
         let folder = tempfile::tempdir().unwrap();
         let dir = folder.path();
