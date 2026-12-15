@@ -4,6 +4,8 @@ ApricotPlayer is an accessible media player and downloader for Windows and macOS
 
 The current stable release is **2.2.1**, written in Rust with native Windows and Mac interfaces. It fixes the Remove feed button in Podcasts and RSS feeds. Version 2.2.0 added My YouTube, where you sign in with your Google account to play your YouTube Home, subscriptions, playlists, Watch later, liked videos and history, import your YouTube subscriptions and add played videos to your YouTube history. Earlier 2.x releases added a 15-band equalizer with advanced settings, audio processing, crossfade, a sleep timer, A-B repeat and saved excerpts, subtitles read aloud, an audiobook mode, a playlist editor, file management, Radio, IPTV, recording, converter options, YouTube search suggestions, media keys, global shortcuts, Spotify playlist subscriptions, notifications for new releases of followed Spotify artists, a categorized shortcut editor and settings and bookmark backups to the Spotify and macOS support of 2.0. Its release notes describe every new command and its keys. Existing Windows users can update directly from the Python-based 1.0.21 release through the Stable update channel.
 
+**2.3 Beta 1** adds optional Google Drive sync and backups, plus likes and playlist actions in My YouTube. See the [beta release notes](release-notes/v2.3.0-beta.1.md) for setup and testing limits.
+
 ## Contents
 
 - [Download and install](#download-and-install)
@@ -104,7 +106,7 @@ Use **Settings > Customize main menu** to hide entries you do not use, including
 
 Search YouTube for all results, videos, playlists, or channels. Search SoundCloud for tracks, playlists, or artists. Results include details such as duration, channel or artist, and playlist size where the service supplies them. Result-detail shortcuts let you read individual columns without opening an item.
 
-**In development.** After signing in through **My YouTube**, select a video or focus the player and open its context menu (Applications key or Shift+F10 on Windows). The **My YouTube** submenu lets you like the video, remove your like, or choose a YouTube playlist to add it to. These actions change the signed-in account. Local favorites and playlists stay separate. Reopen the account list to refresh it. If YouTube does not confirm a change, check the list before trying again.
+**In 2.3 Beta 1**, sign in through **My YouTube**, select a video or focus the player and open its context menu (Applications key or Shift+F10 on Windows). The **My YouTube** submenu lets you like the video, remove your like, or choose a YouTube playlist to add it to. These actions change the signed-in account. Local favorites and playlists stay separate. Reopen the account list to refresh it. If YouTube does not confirm a change, check the list before trying again.
 
 Open a YouTube channel to browse its videos, popular uploads, playlists, and live streams. Open a playlist to choose a particular video, play it in order, or shuffle it. More results load as you reach the end of supported lists, without sending you back to the first result. You can also open items in your browser, copy their page links, or copy a resolved stream URL where available.
 
