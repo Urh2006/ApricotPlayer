@@ -5,6 +5,10 @@
 - Sync and backups (Google Drive) lets you choose which parts of your ApricotPlayer profile to sync across devices and restore from backups. Encryption is on by default. Media files stay on your devices. Google sign-in may be limited to approved testers during the beta.
 - In the context menu of a YouTube video or the player, open My YouTube to like the video, remove your like or add it to an existing YouTube playlist. Local favorites and playlists stay separate.
 
+## Fixed
+
+- Background checks for new YouTube uploads now use the proxy selected in ApricotPlayer, including the initial check of each channel's feed.
+
 # v2.2.1 - Remove feed
 
 ## Fixed

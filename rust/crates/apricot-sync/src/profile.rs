@@ -211,10 +211,23 @@ impl Mappings {
     fn materialize(&self, value: &mut Value) {
         if let Some(id) = value["apricot_sync_file"].as_str() {
             let name = file_title(id);
-            if let Some(file) = self.resolve(id) {
-                *value = json!({"kind":"local_file","title":name,"local_path":file,"url":file,"apricot_sync_file":id});
+            let (title, path, url) = if let Some(file) = self.resolve(id) {
+                (name.to_owned(), json!(file), Some(json!(file)))
             } else {
-                *value = json!({"kind":"local_file","title":format!("[Unavailable] {name}"),"local_path":format!("apricot-unavailable-{}",digest(id.as_bytes())),"apricot_sync_file":id});
+                (
+                    format!("[Unavailable] {name}"),
+                    json!(format!("apricot-unavailable-{}", digest(id.as_bytes()))),
+                    None,
+                )
+            };
+            // Keep event metadata and other local fields when a mapping changes.
+            value["kind"] = json!("local_file");
+            value["title"] = title.into();
+            value["local_path"] = path;
+            if let Some(url) = url {
+                value["url"] = url;
+            } else if let Some(row) = value.as_object_mut() {
+                row.remove("url");
             }
         }
         for key in ["media", "item"] {
@@ -231,7 +244,13 @@ impl Mappings {
     fn project(&self, part: Part, value: &Value) -> Option<Value> {
         use Category as C;
         match part.category {
-            C::Favorites | C::History | C::Queue => self.media(value),
+            C::Favorites | C::Queue => self.media(value),
+            C::History => {
+                let mut event = self.media(value)?;
+                let fields = pick(value, "timestamp action")?;
+                event.as_object_mut()?.extend(fields.as_object()?.clone());
+                Some(event)
+            }
             C::Playlists => {
                 let mut v = pick(value, "title created_at updated_at")?;
                 v["items"] = Value::Array(
@@ -489,12 +508,11 @@ impl Profile {
                 continue;
             }
             if part.category == Category::Queue {
-                let mut q = after.remove("queue").ok_or(Error::Invalid)?;
-                for v in q.as_array_mut().ok_or(Error::Invalid)? {
+                let q = after.remove("queue").ok_or(Error::Invalid)?;
+                for v in q.as_array().ok_or(Error::Invalid)? {
                     if maps.media(v).as_ref() != Some(v) {
                         return Err(Error::Invalid);
                     }
-                    maps.materialize(v);
                 }
                 *doc = q;
                 continue;
@@ -523,11 +541,10 @@ impl Profile {
                     continue;
                 }
                 let mut row = row.clone();
-                if let Some(mut item) = after.remove(&id)
+                if let Some(item) = after.remove(&id)
                     && before.get(&id) != Some(&item)
                 {
                     validate(part, &id, &item, maps)?;
-                    maps.materialize(&mut item);
                     if matches!(part.category, Category::Subscriptions | Category::Podcasts) {
                         row.as_object_mut()
                             .ok_or(Error::Invalid)?
@@ -539,12 +556,11 @@ impl Profile {
                 kept.push(row);
             }
             let mut added = vec![];
-            for (id, mut item) in after {
+            for (id, item) in after {
                 if !id.starts_with(&format!("{}:", part.section)) {
                     continue;
                 }
                 validate(part, &id, &item, maps)?;
-                maps.materialize(&mut item);
                 added.push(item);
             }
             added.sort_by_key(|v| {
@@ -555,10 +571,35 @@ impl Profile {
                 )
             });
             added.extend(kept);
+            if part.category == Category::History {
+                // Replaying an existing item moves it to the front, too.
+                let time = |row: &Value| row["timestamp"].as_f64().unwrap_or_default();
+                added.sort_by(|a, b| time(b).total_cmp(&time(a)));
+            }
             if part.section.is_empty() {
                 *doc = Value::Array(added);
             } else {
                 doc[part.section] = Value::Array(added);
+            }
+        }
+        // Mappings and file availability are local. A portable record can be
+        // identical while its playable path changes, including in a queue.
+        for part in parts() {
+            if matches!(
+                part.category,
+                Category::Favorites
+                    | Category::History
+                    | Category::Queue
+                    | Category::Bookmarks
+                    | Category::Playlists
+                    | Category::Notifications
+            ) && next.contains_key(&part.category)
+                && self.portable.contains_key(&part.category)
+                && let Some(rows) = docs.get_mut(part.file).and_then(Value::as_array_mut)
+            {
+                for row in rows {
+                    maps.materialize(row);
+                }
             }
         }
         let mut changes = Changes::default();
@@ -688,7 +729,110 @@ impl Changes {
 
 #[cfg(test)]
 mod tests {
-    use super::public_url;
+    use super::*;
+
+    fn read_list(path: &Path) -> Value {
+        serde_json::from_slice(&fs::read(path).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn new_mappings_resolve_unchanged_files_without_creating_remote_edits() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let path = root.join("history.json");
+        let file = root.join("song.mp3");
+        fs::write(&file, b"").unwrap();
+        let item = json!({"title":"song.mp3", "apricot_sync_file":"music/song.mp3",
+                          "timestamp":3.5, "action":"play"});
+        fs::write(&path, json!([item]).to_string()).unwrap();
+        fs::write(
+            root.join("playlists.json"),
+            json!([{"title":"songs","items":[item]}]).to_string(),
+        )
+        .unwrap();
+        fs::write(root.join("playback_queue.json"), json!([item]).to_string()).unwrap();
+        let categories = BTreeSet::from([Category::History, Category::Playlists, Category::Queue]);
+        let mut maps = Mappings::default();
+        let load = |maps: &Mappings, base: &Snapshot| {
+            Profile::load(root, &categories, base, "here", 10, maps).unwrap()
+        };
+        let original = load(&maps, &Snapshot::new());
+        let base = &original.snapshot;
+        original.prepare(base, &maps).unwrap().apply(root).unwrap();
+        assert!(
+            read_list(&path)[0]["local_path"]
+                .as_str()
+                .unwrap()
+                .starts_with("apricot-unavailable-")
+        );
+        maps.folders.insert("music".into(), root.to_owned());
+        let profile = load(&maps, base);
+        assert_eq!(&profile.snapshot, base);
+        let changes = profile.prepare(base, &maps).unwrap();
+        changes.validate(root).unwrap();
+        changes.apply(root).unwrap();
+        let resolved = json!(file.canonicalize().unwrap());
+        let history = read_list(&path);
+        assert_eq!(history[0]["local_path"], resolved);
+        assert_eq!(history[0]["action"], "play");
+        assert_eq!(history[0]["timestamp"], 3.5);
+        assert_eq!(
+            read_list(&root.join("playlists.json"))[0]["items"][0]["url"],
+            resolved
+        );
+        assert_eq!(
+            read_list(&root.join("playback_queue.json"))[0]["url"],
+            resolved
+        );
+        let after = load(&maps, base);
+        assert_eq!(&after.snapshot, base);
+        assert_eq!(after.prepare(base, &maps).unwrap().names().count(), 0);
+        maps.folders.clear();
+        after.prepare(base, &maps).unwrap().apply(root).unwrap();
+        assert!(read_list(&path)[0].get("url").is_none());
+    }
+
+    #[test]
+    fn history_preserves_events_and_moves_replayed_media_to_the_front() {
+        let source = tempfile::tempdir().unwrap();
+        let target = tempfile::tempdir().unwrap();
+        let maps = Mappings::default();
+        let enabled = BTreeSet::from([Category::History, Category::Favorites]);
+        let load = |root: &Path, base: &Snapshot| {
+            Profile::load(root, &enabled, base, "device", 10, &maps).unwrap()
+        };
+        let event = |id: &str, time: f64, action: &str| {
+            json!({
+                "kind":"youtube", "title":id, "url":format!("https://www.youtube.com/watch?v={id}"),
+                "timestamp":time, "action":action
+            })
+        };
+        let first = event("a", 1.5, "play");
+        let second = event("b", 2.5, "play");
+        let history = source.path().join("history.json");
+        let dest = target.path().join("history.json");
+        let initial = json!([second, first]);
+        fs::write(&history, initial.to_string()).unwrap();
+        fs::write(source.path().join("favorites.json"), initial.to_string()).unwrap();
+        let base = load(source.path(), &Snapshot::new()).snapshot;
+        let empty = load(target.path(), &Snapshot::new());
+        let changes = empty.prepare(&base, &maps).unwrap();
+        changes.validate(target.path()).unwrap();
+        changes.apply(target.path()).unwrap();
+        assert_eq!(read_list(&dest), initial);
+        assert!(
+            read_list(&target.path().join("favorites.json"))[0]
+                .get("action")
+                .is_none()
+        );
+        let replay = json!([event("a", 3.5, "download"), second]);
+        fs::write(&history, replay.to_string()).unwrap();
+        let next = load(source.path(), &base).snapshot;
+        assert_ne!(base[&Category::History], next[&Category::History]);
+        let changes = load(target.path(), &base).prepare(&next, &maps).unwrap();
+        changes.apply(target.path()).unwrap();
+        assert_eq!(read_list(&dest), replay);
+    }
 
     #[test]
     fn addresses_with_iptv_logins_never_sync() {

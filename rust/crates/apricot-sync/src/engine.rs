@@ -80,13 +80,13 @@ fn decode(
     role: &str,
     password: &str,
     recovery: bool,
-    encrypted: bool,
+    expected_encryption: Option<bool>,
 ) -> Result<(Cloud, Option<Vault>), Error> {
     let envelope: Envelope = serde_json::from_slice(bytes)?;
     if envelope.version != 1 {
         return Err(Error::Invalid);
     }
-    if envelope.header.is_some() != encrypted {
+    if expected_encryption.is_some_and(|expected| envelope.header.is_some() != expected) {
         return Err(Error::Locked);
     }
     let data = B64.decode(envelope.data).map_err(|_| Error::Invalid)?;
@@ -312,13 +312,18 @@ impl State {
         {
             return Err(Error::Replaced);
         }
+        // Only the explicit, confirmed "Turn encryption off" command may
+        // accept a peer's change to plaintext on an already linked device.
+        let confirmed_off = self.prefs.encrypt
+            && self.remote_id.is_some()
+            && matches!(job, Job::Rekey { remove: None, new_password } if new_password.is_empty());
         let (mut cloud, mut vault) = if let Some(old) = &revision {
             decode(
                 &old.bytes,
                 SYNC,
                 password,
                 self.recovery,
-                self.prefs.encrypt,
+                (!confirmed_off).then_some(self.prefs.encrypt),
             )?
         } else {
             if self.remote_id.is_some() {
@@ -1272,7 +1277,7 @@ mod tests {
         let backup = a.backups.iter().find(|b| b.manual).unwrap().id.clone();
         let b = go(encrypted("Mac"), b_root, &Job::Sync, one);
         let a = go(a, a_root, &Job::Approve(b.device.clone()), one);
-        let _ = go(b, b_root, &Job::Sync, one);
+        let b = go(b, b_root, &Job::Sync, one);
 
         // The new password reaches Drive with B's favorite to write here;
         // a file written meanwhile stops the write but not the password.
@@ -1316,6 +1321,18 @@ mod tests {
             new_password: Zeroizing::new(String::new()),
         };
         let a = go(a, a_root, &off, two);
+        // B still requires encryption. An ordinary sync or a password
+        // change must not consent to A's switch to plaintext.
+        for job in [&Job::Sync, &rekey] {
+            assert!(matches!(
+                b.clone().execute(b_root, &drive, job, one),
+                Err(Error::Locked)
+            ));
+        }
+        let b = go(b, b_root, &off, one);
+        assert!(!b.prefs.encrypt);
+        assert!(b.password.is_empty() && b.code.is_none() && !b.recovery);
+        let _ = go(b, b_root, &Job::Sync, "");
         let a = go(a, a_root, &Job::Backup, "");
         let plain = a
             .backups

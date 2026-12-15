@@ -11,12 +11,15 @@ use std::time::Duration;
 ///
 /// # Errors
 /// The reason the client could not be built.
-pub fn client() -> Result<reqwest::blocking::Client, String> {
-    reqwest::blocking::Client::builder()
+pub fn client(proxy: &str) -> Result<reqwest::blocking::Client, String> {
+    let mut builder = reqwest::blocking::Client::builder()
         .timeout(Duration::from_secs(15))
-        .user_agent(format!("ApricotPlayer/{}", env!("CARGO_PKG_VERSION")))
-        .build()
-        .map_err(|error| error.to_string())
+        .user_agent(format!("ApricotPlayer/{}", env!("CARGO_PKG_VERSION")));
+    if !proxy.trim().is_empty() {
+        let proxy = reqwest::Proxy::all(proxy.trim()).map_err(|_| "Invalid proxy")?;
+        builder = builder.proxy(proxy);
+    }
+    builder.build().map_err(|error| error.to_string())
 }
 
 /// The uploads feed of a `UC...` channel id.
@@ -61,6 +64,33 @@ pub fn latest_video_ids(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn invalid_proxy_does_not_fall_back_to_a_direct_connection() {
+        assert!(client("   ").is_ok());
+        assert!(client("http://[invalid").is_err());
+    }
+
+    #[test]
+    fn feed_client_routes_requests_through_the_configured_proxy() {
+        use std::io::{BufRead, BufReader, Write};
+        let proxy = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let client = client(&format!(" http://{} ", proxy.local_addr().unwrap())).unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = proxy.accept().unwrap();
+            let mut line = String::new();
+            BufReader::new(&stream).read_line(&mut line).unwrap();
+            stream
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n")
+                .unwrap();
+            line
+        });
+        client.get("http://feed.invalid/videos.xml").send().unwrap();
+        assert_eq!(
+            server.join().unwrap(),
+            "GET http://feed.invalid/videos.xml HTTP/1.1\r\n"
+        );
+    }
 
     #[test]
     fn the_uploads_feed_of_a_channel_lists_its_videos() {

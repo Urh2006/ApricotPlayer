@@ -734,7 +734,10 @@ impl Shell {
         let subscriptions = self.application.subscriptions().to_vec();
         self.subscriptions.pending = Some(PendingCheck {
             manual,
-            prefilter: Some(start_subscription_prefilter(subscriptions)),
+            prefilter: Some(start_subscription_prefilter(
+                subscriptions,
+                self.application.settings().proxy.clone(),
+            )),
             queue,
             current: None,
             results: Vec::new(),
@@ -968,10 +971,11 @@ impl Shell {
 /// the background.
 fn start_subscription_prefilter(
     subscriptions: Vec<apricot_storage::Subscription>,
+    proxy: String,
 ) -> std::sync::mpsc::Receiver<apricot_app::SubscriptionPrefilter> {
     let (sender, receiver) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
-        let client = apricot_platform::youtube_uploads_feed::client();
+        let client = apricot_platform::youtube_uploads_feed::client(&proxy);
         let fetch = |channel_id: &str| match &client {
             Ok(client) => {
                 apricot_platform::youtube_uploads_feed::latest_video_ids(client, channel_id)
