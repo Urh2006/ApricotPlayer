@@ -53,7 +53,7 @@ pub fn mark_youtube_watched(
 
 /// A sign-in answer carries the identity of the checked snapshot, even on failure.
 pub struct AccountCheck {
-    fingerprint: Option<String>,
+    snapshot: [u8; 32],
     result: Result<Option<String>, String>,
 }
 
@@ -61,7 +61,7 @@ impl AccountCheck {
     #[must_use]
     pub fn run(cookies: &str) -> Self {
         Self {
-            fingerprint: apricot_app::youtube_account::sign_in_fingerprint(cookies),
+            snapshot: apricot_app::youtube_account::sign_in_snapshot(cookies),
             result: apricot_platform::youtube_account::account_name(cookies),
         }
     }
@@ -69,7 +69,7 @@ impl AccountCheck {
     /// # Errors
     /// A localized message key for stale or failed sign-ins.
     pub fn finish(self, app: &apricot_app::Application) -> Result<Option<String>, &'static str> {
-        app.confirm_youtube_sign_in(self.fingerprint.as_deref(), self.result)
+        app.confirm_youtube_sign_in(self.snapshot, self.result)
     }
 }
 

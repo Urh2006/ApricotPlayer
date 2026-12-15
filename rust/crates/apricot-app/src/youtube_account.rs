@@ -210,6 +210,14 @@ pub fn account_confirmed(app_data: &Path, fingerprint: Option<&str>) -> bool {
         })
 }
 
+/// Identifies an in-flight browser import even when it lacks a signing key.
+/// This digest is never persisted or used to authorize an account action.
+#[must_use]
+pub fn sign_in_snapshot(cookies_text: &str) -> [u8; 32] {
+    use sha2::Digest as _;
+    sha2::Sha256::digest(cookies_text.as_bytes()).into()
+}
+
 /// A short digest of the `YouTube` session in a `cookies.txt` (its
 /// `SAPISID`), so a confirmation stays tied to the cookies that made it.
 #[must_use]

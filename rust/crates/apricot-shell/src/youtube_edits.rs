@@ -153,6 +153,7 @@ impl Edits {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use apricot_app::youtube_account::sign_in_snapshot;
 
     #[test]
     fn a_completed_playlist_request_waits_for_the_modal_to_close() {
@@ -179,31 +180,61 @@ mod tests {
         assert_eq!(ui.announcements.len(), 1);
     }
 
-    #[test]
-    fn another_session_cannot_receive_an_old_playlist_picker() {
-        let folder = tempfile::tempdir().unwrap();
-        let dir = folder.path();
+    fn test_application(dir: &std::path::Path) -> Application {
         let paths = apricot_storage::SettingsPaths::for_app_data(dir, &dir.join("old"));
         let defaults = apricot_storage::SettingsDocument::with_platform_defaults(
             String::new(),
             String::new(),
             "beta",
         );
-        let app = Application::new(
+        Application::new(
             apricot_app::SettingsController::load(paths, defaults),
             apricot_app::MainMenuAvailability::default(),
+        )
+    }
+
+    #[test]
+    fn only_an_unchanged_unsigned_import_can_fall_back_to_the_sign_in_window() {
+        use crate::my_youtube::AccountCheck;
+        let folder = tempfile::tempdir().unwrap();
+        let app = test_application(folder.path());
+        let cookies =
+            "# Netscape HTTP Cookie File\n.youtube.com\tTRUE\t/\tTRUE\t0\tLOGIN_INFO\tfirst\n";
+        std::fs::write(app.cached_cookies_file(), cookies).unwrap();
+        assert!(app.youtube_cookies_have_sign_in());
+        assert_eq!(AccountCheck::run(cookies).finish(&app), Ok(None));
+        assert!(
+            app.confirm_youtube_sign_in(sign_in_snapshot(cookies), Ok(Some("Invalid".into())))
+                .is_err()
         );
+        assert!(app.youtube_account_name().is_none());
+        let check = AccountCheck::run(cookies);
+        std::fs::write(
+            app.cached_cookies_file(),
+            cookies.replace("first", "second"),
+        )
+        .unwrap();
+        assert_eq!(check.finish(&app), Err("download_state_cancelled"));
+        let check = AccountCheck::run(cookies);
+        std::fs::remove_file(app.cached_cookies_file()).unwrap();
+        assert_eq!(check.finish(&app), Err("download_state_cancelled"));
+    }
+
+    #[test]
+    fn another_session_cannot_receive_an_old_playlist_picker() {
+        let folder = tempfile::tempdir().unwrap();
+        let app = test_application(folder.path());
         let cookies =
             "# Netscape HTTP Cookie File\n.youtube.com\tTRUE\t/\tTRUE\t0\tSAPISID\tfirst\n";
         std::fs::write(app.cached_cookies_file(), cookies).unwrap();
         assert!(session(&app).is_none());
-        let first = sign_in_fingerprint(cookies);
+        let first = sign_in_snapshot(cookies);
         assert!(
-            app.confirm_youtube_sign_in(first.as_deref(), Err("offline".into()))
+            app.confirm_youtube_sign_in(first, Err("offline".into()))
                 .is_err()
         );
         assert!(session(&app).is_none());
-        app.confirm_youtube_sign_in(first.as_deref(), Ok(Some("Example".into())))
+        app.confirm_youtube_sign_in(first, Ok(Some("Example".into())))
             .unwrap();
         let (_, fingerprint) = session(&app).unwrap();
         let (sender, receiver) = mpsc::channel();
@@ -223,16 +254,13 @@ mod tests {
         )
         .unwrap();
         assert!(
-            app.confirm_youtube_sign_in(first.as_deref(), Ok(Some("Stale".into())))
+            app.confirm_youtube_sign_in(first, Ok(Some("Stale".into())))
                 .is_err()
         );
-        assert!(
-            app.confirm_youtube_sign_in(first.as_deref(), Ok(None))
-                .is_err()
-        );
+        assert!(app.confirm_youtube_sign_in(first, Ok(None)).is_err());
         assert!(session(&app).is_none());
-        let next = sign_in_fingerprint(&cookies.replace("first", "second"));
-        app.confirm_youtube_sign_in(next.as_deref(), Ok(Some("Someone else".into())))
+        let next = sign_in_snapshot(&cookies.replace("first", "second"));
+        app.confirm_youtube_sign_in(next, Ok(Some("Someone else".into())))
             .unwrap();
         sender.send(EditResult::Choose(vec![])).unwrap();
         assert!(matches!(
