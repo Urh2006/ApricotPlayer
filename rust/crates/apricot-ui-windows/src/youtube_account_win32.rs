@@ -32,6 +32,7 @@ const SIGN_IN_TIMEOUT: std::time::Duration = std::time::Duration::from_mins(15);
 
 #[derive(Default)]
 pub(super) struct MyYoutubeState {
+    edits: apricot_shell::youtube_edits::Edits,
     rows: Vec<MyYoutubeEntry>,
     selected: Option<MyYoutubeEntry>,
     /// The own sign-in window is open; setting it closes the window.
@@ -44,6 +45,92 @@ pub(super) struct MyYoutubeState {
     /// A sign-in runs: the browser export, the own window or `YouTube`'s
     /// answer. A second one does not start meanwhile.
     busy: bool,
+}
+
+pub(super) const EDIT_TIMER: usize = 8602;
+
+unsafe fn edit_status(window: HWND, state: &super::WindowState, key: &str) {
+    set_status(state, catalog(state).text(key), true);
+    if state.my_youtube.edits.busy() {
+        windows::Win32::UI::WindowsAndMessaging::SetTimer(Some(window), EDIT_TIMER, 100, None);
+    }
+}
+
+pub(super) unsafe fn edit(
+    window: HWND,
+    item: &apricot_core::MediaItem,
+    command: apricot_app::youtube_account::YoutubeCommand,
+) {
+    let Some(state) = state_mut(window) else {
+        return;
+    };
+    let key = state
+        .my_youtube
+        .edits
+        .begin(&state.application, item, command);
+    edit_status(window, state, key);
+}
+
+pub(super) unsafe fn poll_edits(window: HWND) {
+    use apricot_shell::youtube_edits::Response;
+    use windows::Win32::UI::{
+        Input::KeyboardAndMouse::IsWindowEnabled, WindowsAndMessaging::KillTimer,
+    };
+    if !IsWindowEnabled(window).as_bool()
+        || !super::app_has_focus(window)
+        || state(window).is_none_or(|s| s.modal_open || s.settings_open)
+    {
+        return;
+    }
+    let Some(state) = state_mut(window) else {
+        return;
+    };
+    let response = state.my_youtube.edits.poll(&state.application);
+    if !state.my_youtube.edits.busy() {
+        let _ = KillTimer(Some(window), EDIT_TIMER);
+    }
+    match response {
+        Some(Response::Message(key)) => edit_status(window, state, key),
+        Some(Response::Select(selection)) => {
+            let dialog = selection.dialog(&catalog(state));
+            if !selection.still_selected(super::active_media_item(window).as_ref()) {
+                if let Some(current) = super::state(window) {
+                    edit_status(window, current, "download_state_cancelled");
+                }
+                return;
+            }
+            let Some(current) = state_mut(window) else {
+                return;
+            };
+            current.modal_open = true;
+            let chosen = crate::playlist_dialog_win32::choose_with_initial(
+                window,
+                &dialog.title,
+                &dialog.prompt,
+                &dialog.choices,
+                dialog.initial,
+                &dialog.ok,
+                &dialog.cancel,
+            );
+            let Some(current) = state_mut(window) else {
+                return;
+            };
+            current.modal_open = false;
+            let key = match chosen {
+                Ok(Some(index)) => {
+                    current
+                        .my_youtube
+                        .edits
+                        .add(&current.application, selection, index)
+                }
+                Ok(None) => "download_state_cancelled",
+                Err(_) => "file_action_unavailable",
+            };
+            edit_status(window, current, key);
+            super::resume_deferred_window_work(window);
+        }
+        None => {}
+    }
 }
 
 pub(super) const fn is_view(view: MainView) -> bool {
@@ -311,7 +398,7 @@ unsafe fn signed_in_now(window: HWND) {
     let cookies = state.application.youtube_cookies_text().unwrap_or_default();
     let target = window.0 as isize;
     std::thread::spawn(move || {
-        let answer = apricot_platform::youtube_account::account_name(&cookies);
+        let answer = apricot_shell::my_youtube::AccountCheck::run(&cookies);
         crate::cookies_win32::post_event(
             target,
             crate::cookies_win32::CookieEvent::YoutubeAccountChecked(answer),
@@ -319,9 +406,11 @@ unsafe fn signed_in_now(window: HWND) {
     });
 }
 
-/// `YouTube` answered: the sign-in is confirmed (also when `YouTube` could not
-/// be asked), or refused, and then the own window follows a browser sign-in.
-pub(super) unsafe fn account_checked(window: HWND, answer: Result<Option<String>, String>) {
+/// Only a positive reply for the current session can confirm a sign-in.
+pub(super) unsafe fn account_checked(
+    window: HWND,
+    answer: apricot_shell::my_youtube::AccountCheck,
+) {
     let Some(state) = state_mut(window) else {
         return;
     };
@@ -329,9 +418,12 @@ pub(super) unsafe fn account_checked(window: HWND, answer: Result<Option<String>
     state.my_youtube.busy = false;
     let catalog = catalog(state);
     let from_browser = state.my_youtube.from_browser.take();
-    let name = match answer {
-        Ok(Some(name)) => Some(name),
-        Err(_) => None,
+    let name = match answer.finish(&state.application) {
+        Ok(Some(name)) => name,
+        Err(key) => {
+            set_status(state, catalog.text(key), true);
+            return;
+        }
         Ok(None) => {
             let _ = state.application.sign_out_of_youtube();
             crate::cookies_win32::update_repair_settings(state.application.settings());
@@ -349,11 +441,9 @@ pub(super) unsafe fn account_checked(window: HWND, answer: Result<Option<String>
             return;
         }
     };
-    state.application.confirm_youtube_sign_in(name.as_deref());
-    let text = name.as_deref().map_or_else(
-        || catalog.text("my_youtube_signed_in_noname").to_owned(),
-        |name| catalog.text("my_youtube_signed_in").replace("{name}", name),
-    );
+    let text = catalog
+        .text("my_youtube_signed_in")
+        .replace("{name}", &name);
     set_status(state, &text, true);
     // The sign-in the user started has just finished: the lists appear
     // with Home selected.

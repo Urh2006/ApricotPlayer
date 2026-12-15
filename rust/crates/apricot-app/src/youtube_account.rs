@@ -1,7 +1,7 @@
 //! My `YouTube` (2.2.0): the lists of the signed-in `YouTube` account, read by
 //! yt-dlp with the app's cookies, and the sign-in that fills those cookies.
 //! `ApricotPlayer`'s own subscriptions, history, favorites and playlists stay
-//! separate; the account's lists are read-only.
+//! separate. Only explicit account commands edit `YouTube`.
 
 use std::path::{Path, PathBuf};
 
@@ -13,6 +13,70 @@ use serde_json::Value;
 /// sign-in, inside the app data folder.
 pub const SIGN_IN_PROFILE_FOLDER: &str = "youtube-sign-in";
 const ACCOUNT_FILE: &str = "youtube_account.json";
+
+/// Only an explicit context-menu selection can start a remote edit.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum YoutubeCommand {
+    Like,
+    Unlike,
+    AddToPlaylist,
+}
+
+#[must_use]
+pub fn editable_video(item: &apricot_core::MediaItem) -> Option<String> {
+    use apricot_core::{MediaKind, MediaSource};
+    if !matches!(item.source, MediaSource::Youtube | MediaSource::Direct)
+        || matches!(item.kind, MediaKind::Playlist | MediaKind::Channel)
+    {
+        return None;
+    }
+    // Playback accepts a wide range of links. A write requires exactly one
+    // unambiguous video, consistent with the source metadata.
+    let url = item.url.as_ref()?;
+    if !matches!(url.scheme(), "http" | "https")
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.port().is_some()
+    {
+        return None;
+    }
+    let mut ids = url
+        .query_pairs()
+        .filter(|(key, _)| key.eq_ignore_ascii_case("v"));
+    let first = ids.next();
+    if ids.next().is_some() {
+        return None;
+    }
+    let path = url.path().strip_prefix('/')?.trim_end_matches('/');
+    let candidate = match url.host_str()? {
+        "youtu.be" | "www.youtu.be" if first.is_none() => path.to_owned(),
+        "youtube.com" | "www.youtube.com" | "m.youtube.com" | "music.youtube.com" => {
+            if path == "watch" {
+                let (key, value) = first?;
+                if key != "v" {
+                    return None;
+                }
+                value.into_owned()
+            } else {
+                let (prefix, video) = path.split_once('/')?;
+                if first.is_some() || !matches!(prefix, "shorts" | "embed" | "live") {
+                    return None;
+                }
+                video.to_owned()
+            }
+        }
+        _ => return None,
+    };
+    if candidate.len() != 11
+        || !candidate
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
+        || (item.source == MediaSource::Youtube && item.id.0.len() == 11 && item.id.0 != candidate)
+    {
+        return None;
+    }
+    Some(candidate)
+}
 
 /// A row of My `YouTube`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -152,17 +216,8 @@ pub fn account_confirmed(app_data: &Path, fingerprint: Option<&str>) -> bool {
 pub fn sign_in_fingerprint(cookies_text: &str) -> Option<String> {
     use sha2::Digest as _;
     use std::fmt::Write as _;
-    let session = cookies_text.lines().find_map(|line| {
-        let line = line.strip_prefix("#HttpOnly_").unwrap_or(line);
-        let fields: Vec<&str> = line.split('\t').collect();
-        let [domain, _, _, _, _, name, value] = fields.as_slice() else {
-            return None;
-        };
-        let domain = domain.trim_start_matches('.').to_ascii_lowercase();
-        let youtube = domain == "youtube.com" || domain.ends_with(".youtube.com");
-        (youtube && matches!(*name, "SAPISID" | "__Secure-3PAPISID") && !value.is_empty())
-            .then_some(*value)
-    })?;
+    let cookies = apricot_core::youtube_session::youtube_cookies(cookies_text);
+    let session = apricot_core::youtube_session::session_key(&cookies)?;
     let digest = sha2::Sha256::digest(session.as_bytes());
     Some(
         digest

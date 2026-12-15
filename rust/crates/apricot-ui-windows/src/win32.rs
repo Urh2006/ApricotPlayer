@@ -1324,6 +1324,10 @@ unsafe extern "system" fn window_proc(
             LRESULT(0)
         }
         WM_SHOW_DOWNLOAD_DETAILS => show_download_progress_details(window),
+        WM_TIMER if wparam.0 == youtube_account::EDIT_TIMER => {
+            youtube_account::poll_edits(window);
+            LRESULT(0)
+        }
         WM_TIMER if wparam.0 == drive_sync::TIMER_ID => {
             drive_sync::tick(window);
             LRESULT(0)
@@ -2572,6 +2576,7 @@ unsafe fn show_list_context_menu(window: HWND, location: LPARAM) {
         return;
     };
     let active_item = active_media_item(window);
+    let mut keep_list_focus = false;
     let catalog = apricot_app::embedded_catalog(&language);
     let model_entries = state(window)
         .and_then(|state| model_context_entries(state, &catalog, view, active_item.as_ref()));
@@ -2619,6 +2624,7 @@ unsafe fn show_list_context_menu(window: HWND, location: LPARAM) {
         resume_deferred_window_work(window);
         let selected = usize::try_from(selected.0).unwrap_or_default();
         if let Some(command) = context_model_command(&model_commands, selected) {
+            keep_list_focus = matches!(command, ContextCommand::Youtube(_));
             execute_context_command(window, command, active_item);
         } else {
             execute_list_context_command(window, selected, view);
@@ -2626,7 +2632,15 @@ unsafe fn show_list_context_menu(window: HWND, location: LPARAM) {
     }
     let _ = DestroyMenu(menu);
     if let Some(state) = state(window) {
-        let _ = SetFocus(Some(active_primary_control(state)));
+        let focus = if keep_list_focus
+            && state.view == MainView::Player
+            && state.embedded_results == Some(view)
+        {
+            state.list
+        } else {
+            active_primary_control(state)
+        };
+        let _ = SetFocus(Some(focus));
     }
 }
 
@@ -2828,6 +2842,11 @@ unsafe fn execute_context_command(
         C::OpenPlaylistVideos => {
             if let Some(item) = active_item {
                 open_youtube_collection(window, item, YoutubeCollectionKind::PlaylistVideos);
+            }
+        }
+        C::Youtube(command) => {
+            if let Some(item) = active_item.as_ref() {
+                youtube_account::edit(window, item, command);
             }
         }
         C::AddToPlaylist => add_active_item_to_user_playlist(window),

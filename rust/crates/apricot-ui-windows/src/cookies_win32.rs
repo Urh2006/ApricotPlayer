@@ -61,7 +61,7 @@ pub(crate) enum CookieEvent {
     },
     /// `YouTube`'s answer about the sign-in: the name, `None` when `YouTube`
     /// does not accept it, an error when it could not be asked.
-    YoutubeAccountChecked(Result<Option<String>, String>),
+    YoutubeAccountChecked(apricot_shell::my_youtube::AccountCheck),
 }
 
 /// Posts `event` to the main window; it is dropped when the window is gone.

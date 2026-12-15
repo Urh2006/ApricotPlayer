@@ -61,6 +61,7 @@ mod ui;
 mod updates;
 mod windows_import;
 mod youtube;
+pub mod youtube_edits;
 pub mod youtube_extras;
 
 pub use audiovault::AudiovaultLogin;

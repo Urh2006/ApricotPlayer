@@ -51,17 +51,40 @@ pub fn mark_youtube_watched(
     );
 }
 
+/// A sign-in answer carries the identity of the checked snapshot, even on failure.
+pub struct AccountCheck {
+    fingerprint: Option<String>,
+    result: Result<Option<String>, String>,
+}
+
+impl AccountCheck {
+    #[must_use]
+    pub fn run(cookies: &str) -> Self {
+        Self {
+            fingerprint: apricot_app::youtube_account::sign_in_fingerprint(cookies),
+            result: apricot_platform::youtube_account::account_name(cookies),
+        }
+    }
+
+    /// # Errors
+    /// A localized message key for stale or failed sign-ins.
+    pub fn finish(self, app: &apricot_app::Application) -> Result<Option<String>, &'static str> {
+        app.confirm_youtube_sign_in(self.fingerprint.as_deref(), self.result)
+    }
+}
+
 /// What a My `YouTube` worker reports.
 pub(crate) enum MyYoutubeEvent {
     SignIn {
         browser: String,
         result: Result<Vec<serde_json::Value>, apricot_platform::browser_cookies::SignInEnd>,
     },
-    AccountChecked(Result<Option<String>, String>),
+    AccountChecked(AccountCheck),
 }
 
 #[derive(Default)]
 pub(crate) struct MyYoutubeState {
+    edits: crate::youtube_edits::Edits,
     rows: Vec<MyYoutubeEntry>,
     selected: Option<MyYoutubeEntry>,
     signing_in: Option<Arc<AtomicBool>>,
@@ -79,6 +102,50 @@ pub(crate) const fn is_view(view: View) -> bool {
 }
 
 impl Shell {
+    pub(crate) fn youtube_edit(
+        &mut self,
+        ui: &mut dyn ShellUi,
+        item: Option<&MediaItem>,
+        command: apricot_app::youtube_account::YoutubeCommand,
+    ) {
+        let Some(item) = item else {
+            return;
+        };
+        let key = self
+            .my_youtube
+            .edits
+            .begin(&self.application, item, command);
+        ui.set_status(&self.text(key), true);
+        if self.my_youtube.edits.busy() {
+            ui.set_background_polling(true);
+        }
+    }
+
+    pub(crate) fn poll_youtube_edits(&mut self, ui: &mut dyn ShellUi) -> bool {
+        use crate::youtube_edits::Response;
+        if !self.my_youtube.edits.busy() || self.settings_window.open || !ui.app_is_active() {
+            return self.my_youtube.edits.busy();
+        }
+        match self.my_youtube.edits.poll(&self.application) {
+            Some(Response::Message(key)) => ui.set_status(&self.text(key), true),
+            Some(Response::Select(selection)) => {
+                if selection.still_selected(self.active_media_item(ui).as_ref())
+                    && let Some(index) = ui.choose(&selection.dialog(&self.catalog()))
+                {
+                    let key = self
+                        .my_youtube
+                        .edits
+                        .add(&self.application, selection, index);
+                    ui.set_status(&self.text(key), true);
+                } else {
+                    ui.set_status(&self.text("download_state_cancelled"), true);
+                }
+            }
+            None => {}
+        }
+        self.my_youtube.edits.busy()
+    }
+
     /// Main menu My `YouTube`, `open_my_youtube`.
     pub(crate) fn show_my_youtube(&mut self, ui: &mut dyn ShellUi) {
         self.remember_menu_item("my_youtube");
@@ -253,7 +320,7 @@ impl Shell {
         let (sender, receiver) = mpsc::channel();
         self.my_youtube.receiver = Some(receiver);
         std::thread::spawn(move || {
-            let answer = apricot_platform::youtube_account::account_name(&cookies);
+            let answer = AccountCheck::run(&cookies);
             let _ = sender.send(MyYoutubeEvent::AccountChecked(answer));
         });
         ui.set_background_polling(true);
@@ -312,9 +379,12 @@ impl Shell {
             }
             MyYoutubeEvent::AccountChecked(answer) => {
                 let from_browser = self.my_youtube.from_browser.take();
-                let name = match answer {
-                    Ok(Some(name)) => Some(name),
-                    Err(_) => None,
+                let name = match answer.finish(&self.application) {
+                    Ok(Some(name)) => name,
+                    Err(key) => {
+                        ui.set_status(catalog.text(key), true);
+                        return false;
+                    }
                     Ok(None) => {
                         let _ = self.application.sign_out_of_youtube();
                         crate::cookies::update_repair_settings(self.application.settings());
@@ -338,11 +408,9 @@ impl Shell {
                         return self.my_youtube.receiver.is_some();
                     }
                 };
-                self.application.confirm_youtube_sign_in(name.as_deref());
-                let text = name.as_deref().map_or_else(
-                    || catalog.text("my_youtube_signed_in_noname").to_owned(),
-                    |name| catalog.text("my_youtube_signed_in").replace("{name}", name),
-                );
+                let text = catalog
+                    .text("my_youtube_signed_in")
+                    .replace("{name}", &name);
                 ui.set_status(&text, true);
                 // The sign-in the user started has just finished.
                 self.my_youtube.selected = Some(MyYoutubeEntry::Feed(YoutubeAccountFeed::Home));
