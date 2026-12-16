@@ -2,7 +2,9 @@
 
 ApricotPlayer is an accessible media player and downloader for Windows and macOS. Search YouTube and SoundCloud, listen to Spotify, follow podcasts, watch videos, play your own files, and keep everything within reach of the keyboard.
 
-The current stable release is **2.2.1**, written in Rust with native Windows and Mac interfaces. It fixes the Remove feed button in Podcasts and RSS feeds. Version 2.2.0 added My YouTube, where you sign in with your Google account to play your YouTube Home, subscriptions, playlists, Watch later, liked videos and history, import your YouTube subscriptions and add played videos to your YouTube history. Earlier 2.x releases added a 15-band equalizer with advanced settings, audio processing, crossfade, a sleep timer, A-B repeat and saved excerpts, subtitles read aloud, an audiobook mode, a playlist editor, file management, Radio, IPTV, recording, converter options, YouTube search suggestions, media keys, global shortcuts, Spotify playlist subscriptions, notifications for new releases of followed Spotify artists, a categorized shortcut editor and settings and bookmark backups to the Spotify and macOS support of 2.0. Its release notes describe every new command and its keys. Existing Windows users can update directly from the Python-based 1.0.21 release through the Stable update channel.
+[Website](https://weareapricot.github.io/ApricotPlayer/) · [Privacy policy](https://weareapricot.github.io/ApricotPlayer/privacy.html) · [License](#license)
+
+The current stable release is **2.2.2**, written in Rust with native Windows and Mac interfaces. It follows the project across the move to WeAreApricot using GitHub's permanent repository ID. Version 2.2.0 added My YouTube, where you sign in with your Google account to play your YouTube Home, subscriptions, playlists, Watch later, liked videos and history, import your YouTube subscriptions and add played videos to your YouTube history. Earlier 2.x releases added a 15-band equalizer with advanced settings, audio processing, crossfade, a sleep timer, A-B repeat and saved excerpts, subtitles read aloud, an audiobook mode, a playlist editor, file management, Radio, IPTV, recording, converter options, YouTube search suggestions, media keys, global shortcuts, Spotify playlist subscriptions, notifications for new releases of followed Spotify artists, a categorized shortcut editor and settings and bookmark backups to the Spotify and macOS support of 2.0. Its release notes describe every new command and its keys. Existing Windows users can update directly from the Python-based 1.0.21 release through the Stable update channel.
 
 ## Contents
 
@@ -25,7 +27,7 @@ The current stable release is **2.2.1**, written in Rust with native Windows and
 
 ## Download and install
 
-Open the [Releases page](https://github.com/Urh2006/ApricotPlayer/releases), choose a release, and expand **Assets**. Choose **2.2.1 or a newer stable release** for everyday use. Releases marked **Pre-release** are optional test versions, offered through the Beta update channel. Read the release notes before installing.
+Open the [Releases page](https://github.com/WeAreApricot/ApricotPlayer/releases), choose a release, and expand **Assets**. Choose **2.2.2 or a newer stable release** for everyday use. Releases marked **Pre-release** are optional test versions, offered through the Beta update channel. Read the release notes before installing.
 
 The files under **Source code** are for development. To run ApricotPlayer, download one of the packages below. The packages include the media tools they need; you do not need to install Python, Rust, mpv, or FFmpeg separately.
 
@@ -584,9 +586,9 @@ Actions apply where available. List commands use the selection; player commands 
 
 ## Help and bug reports
 
-Read the [changelog](https://github.com/Urh2006/ApricotPlayer/blob/main/CHANGELOG.md) and [release notes](https://github.com/Urh2006/ApricotPlayer/releases) for changes and release-specific information.
+Read the [changelog](https://github.com/WeAreApricot/ApricotPlayer/blob/main/CHANGELOG.md) and [release notes](https://github.com/WeAreApricot/ApricotPlayer/releases) for changes and release-specific information.
 
-Report bugs or suggest improvements in [GitHub Issues](https://github.com/Urh2006/ApricotPlayer/issues). Include the app version, operating system, source involved, steps, and expected result. For accessibility issues, include your screen reader/version, focus location, and what was announced. A diagnostic report can help; review it before sharing and remove private information. Do not include passwords, cookies, or account tokens.
+Report bugs or suggest improvements in [GitHub Issues](https://github.com/WeAreApricot/ApricotPlayer/issues). Include the app version, operating system, source involved, steps, and expected result. For accessibility issues, include your screen reader/version, focus location, and what was announced. A diagnostic report can help; review it before sharing and remove private information. Do not include passwords, cookies, or account tokens.
 
 For security problems, use the private reporting route in [SECURITY.md](SECURITY.md).
 
@@ -594,7 +596,7 @@ For security problems, use the private reporting route in [SECURITY.md](SECURITY
 
 The stable source is on **main**, with the Rust workspace in **rust/**. Future prereleases are prepared on **beta**. Version 2.0.0 is the stable release of the rewrite completed through beta 26.
 
-For Rust development, use main in your existing clone and use the [pinned toolchain](https://github.com/Urh2006/ApricotPlayer/blob/main/rust/rust-toolchain.toml). The workspace separates shared application logic, playback, storage, Spotify, updater, and native interfaces. Packaging includes external libraries and helpers; a plain Cargo executable is not the complete distribution.
+For Rust development, use main in your existing clone and use the [pinned toolchain](https://github.com/WeAreApricot/ApricotPlayer/blob/main/rust/rust-toolchain.toml). The workspace separates shared application logic, playback, storage, Spotify, updater, and native interfaces. Packaging includes external libraries and helpers; a plain Cargo executable is not the complete distribution.
 
 From **rust/**, the regular checks are:
 
@@ -604,10 +606,18 @@ cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked --no-fail-fast
 ```
 
-Build prerequisites and options are documented in the [Windows packaging script](https://github.com/Urh2006/ApricotPlayer/blob/main/rust/scripts/build_stable_release.ps1) and [Mac packaging script](https://github.com/Urh2006/ApricotPlayer/blob/main/rust/scripts/build_macos_app.sh).
+Build prerequisites and options are documented in the [Windows packaging script](https://github.com/WeAreApricot/ApricotPlayer/blob/main/rust/scripts/build_stable_release.ps1) and [Mac packaging script](https://github.com/WeAreApricot/ApricotPlayer/blob/main/rust/scripts/build_macos_app.sh).
 
-The [Rust rewrite plan](https://github.com/Urh2006/ApricotPlayer/blob/main/docs/RUST_REWRITE_PLAN.md), [parity manifest](https://github.com/Urh2006/ApricotPlayer/blob/main/docs/RUST_PARITY_MANIFEST.md), and [Mac port plan](https://github.com/Urh2006/ApricotPlayer/blob/main/docs/MACOS_PORT_PLAN.md) record architecture and acceptance requirements. Some sections retain planning history; current source and release notes show what is shipped.
+The [Rust rewrite plan](https://github.com/WeAreApricot/ApricotPlayer/blob/main/docs/RUST_REWRITE_PLAN.md), [parity manifest](https://github.com/WeAreApricot/ApricotPlayer/blob/main/docs/RUST_PARITY_MANIFEST.md), and [Mac port plan](https://github.com/WeAreApricot/ApricotPlayer/blob/main/docs/MACOS_PORT_PLAN.md) record architecture and acceptance requirements. Some sections retain planning history; current source and release notes show what is shipped.
 
 The earlier Python source remains for reference; 1.0.21 was the last Python release. Its entry point is **wx_main.py**, using Python 3.11+, wxPython, and **requirements.txt**. It does not run the Rust 2.0 interface.
 
 Translations live in **apricot/locales/**, with Rust-specific text in **rust/crates/apricot-app/locales/rust_strings.json** on main. Preserve placeholders such as `{title}` and keep control names, messages, and shortcut labels consistent when contributing translations.
+
+## License
+
+Copyright © 2026 Urh Štrakl and ApricotPlayer contributors.
+
+You may redistribute and modify ApricotPlayer under the [GNU General Public License](LICENSE), version 3 or any later version published by the Free Software Foundation (GPL-3.0-or-later). ApricotPlayer comes without warranty, including any implied warranty of merchantability or fitness for a particular purpose.
+
+Third-party libraries, bundled tools and assets retain their respective licenses. See the license files in [rust/vendor](rust/vendor) for the patched librespot components. The source for each release is available under its matching [Git tag](https://github.com/WeAreApricot/ApricotPlayer/tags).

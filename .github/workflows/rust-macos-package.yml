@@ -27,9 +27,15 @@ permissions:
   contents: read
 
 jobs:
+  pool:
+    uses: ./.github/workflows/runner-pool.yml
+    permissions: {}
+
   package:
+    needs: pool
+    if: ${{ !cancelled() }}
     name: macOS package
-    runs-on: macos-latest
+    runs-on: ${{ needs.pool.outputs.ready == 'true' && 'blacksmith-6vcpu-macos-latest' || 'macos-latest' }}
     defaults:
       run:
         working-directory: rust
@@ -86,6 +92,7 @@ jobs:
           trap 'rm -rf "$VERIFY"' EXIT
           ditto -x -k "$OUTPUT/"*.zip "$VERIFY"
           APP=$(find "$VERIFY" -maxdepth 1 -name '*.app' -print)
+          cmp ../LICENSE "$APP/Contents/Resources/LICENSE.txt"
           codesign --verify --deep --strict "$APP"
           EXE=$(python3 -c 'import plistlib,sys; print(plistlib.load(open(sys.argv[1],"rb"))["CFBundleExecutable"])' "$APP/Contents/Info.plist")
           "$APP/Contents/MacOS/$EXE" --qualification-smoke
