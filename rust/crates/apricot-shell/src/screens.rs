@@ -239,7 +239,7 @@ impl Shell {
             self.poll_downloads(ui) | self.poll_conversions(ui) | self.poll_search_suggestions(ui);
         let cookies =
             self.poll_cookie_events(ui) | self.poll_audiovault(ui) | self.poll_spotify(ui);
-        let cookies = self.poll_my_youtube(ui) | cookies;
+        let cookies = self.poll_my_youtube(ui) | self.poll_youtube_edits(ui) | cookies;
         youtube
             || related
             || folder

@@ -3554,15 +3554,27 @@ impl Application {
         crate::youtube_account::load_account_name(&self.app_data_folder())
     }
 
-    /// `YouTube` confirmed the sign-in; `name` when it gave one.
-    pub fn confirm_youtube_sign_in(&self, name: Option<&str>) {
-        if let Some(fingerprint) = self
+    /// Apply a sign-in reply only to the session that was actually checked.
+    ///
+    /// # Errors
+    /// The session changed, verification failed or the account could not be saved.
+    pub fn confirm_youtube_sign_in(
+        &self,
+        checked: [u8; 32],
+        answer: Result<Option<String>, String>,
+    ) -> Result<Option<String>, &'static str> {
+        let current = self
             .youtube_cookies_text()
-            .and_then(|text| crate::youtube_account::sign_in_fingerprint(&text))
-        {
-            let _ =
-                crate::youtube_account::save_account(&self.app_data_folder(), name, &fingerprint);
+            .filter(|text| crate::youtube_account::sign_in_snapshot(text) == checked)
+            .ok_or("download_state_cancelled")?;
+        let name = answer.map_err(|_| "youtube_unconfirmed")?;
+        if let Some(name) = name.as_deref() {
+            let fingerprint = crate::youtube_account::sign_in_fingerprint(&current)
+                .ok_or("youtube_unconfirmed")?;
+            crate::youtube_account::save_account(&self.app_data_folder(), Some(name), &fingerprint)
+                .map_err(|_| "file_action_unavailable")?;
         }
+        Ok(name)
     }
 
     /// My `YouTube`: keeps the cookies of `ApricotPlayer`'s own sign-in window

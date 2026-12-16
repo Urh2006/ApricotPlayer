@@ -106,6 +106,8 @@ Use **Settings > Customize main menu** to hide entries you do not use, including
 
 Search YouTube for all results, videos, playlists, or channels. Search SoundCloud for tracks, playlists, or artists. Results include details such as duration, channel or artist, and playlist size where the service supplies them. Result-detail shortcuts let you read individual columns without opening an item.
 
+**In development.** After signing in through **My YouTube**, select a video or focus the player and open its context menu (Applications key or Shift+F10 on Windows). The **My YouTube** submenu lets you like the video, remove your like, or choose a YouTube playlist to add it to. These actions change the signed-in account. Local favorites and playlists stay separate. Reopen the account list to refresh it. If YouTube does not confirm a change, check the list before trying again.
+
 Open a YouTube channel to browse its videos, popular uploads, playlists, and live streams. Open a playlist to choose a particular video, play it in order, or shuffle it. More results load as you reach the end of supported lists, without sending you back to the first result. You can also open items in your browser, copy their page links, or copy a resolved stream URL where available.
 
 Direct links use yt-dlp for YouTube, SoundCloud, and other supported sites, as well as direct playable streams. A link to an internet radio stream, or to its .pls or .m3u playlist, plays at once as a live radio station under the station's name, and song titles the station sends are announced as in Radio. Whether a particular link can play or download depends on the site's current support, permissions, and media format. Spotify links use the Spotify integration instead.

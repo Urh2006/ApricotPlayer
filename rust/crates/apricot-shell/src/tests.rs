@@ -232,6 +232,7 @@ pub(crate) mod equalizer {
     #[derive(Default)]
     pub(crate) struct Ui {
         pub(crate) announcements: Vec<String>,
+        pub(crate) modal_open: bool,
         pub(super) bookmarks: Option<crate::BookmarkDialog>,
         /// What a text prompt returns; `None` cancels.
         pub(super) prompt_answer: Option<String>,
@@ -405,6 +406,9 @@ pub(crate) mod equalizer {
         }
         fn app_is_active(&self) -> bool {
             true
+        }
+        fn modal_open(&self) -> bool {
+            self.modal_open
         }
         fn open_converter(&mut self, _dialog: crate::ConverterDialog) {}
         fn open_settings(&mut self) {}

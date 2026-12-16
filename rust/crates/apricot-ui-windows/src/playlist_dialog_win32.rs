@@ -706,6 +706,64 @@ mod shortcut_tests {
     use super::*;
 
     #[test]
+    #[ignore = "opens an isolated native dialog"]
+    fn native_youtube_playlist_accepts_enter_and_cancels_escape() {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            FindWindowW, GetDlgItem, IsWindowVisible, PostMessageW,
+        };
+        let catalog = apricot_app::embedded_catalog("sl");
+        register().unwrap();
+        for (key, expected) in [(VK_RETURN, Some(1)), (VK_ESCAPE, None)] {
+            let title = format!(
+                "{} (test {})",
+                catalog.text("youtube_add"),
+                std::process::id()
+            );
+            let caption = wide(&title);
+            let driver = std::thread::spawn(move || unsafe {
+                for _ in 0..250 {
+                    if let Ok(window) = FindWindowW(PICKER_CLASS, PCWSTR(caption.as_ptr()))
+                        && IsWindowVisible(window).as_bool()
+                    {
+                        let list =
+                            GetDlgItem(Some(window), i32::try_from(ID_VALUE).unwrap()).unwrap();
+                        SendMessageW(list, LB_SETCURSEL, Some(WPARAM(1)), None);
+                        PostMessageW(
+                            Some(list),
+                            WM_KEYDOWN,
+                            WPARAM(usize::from(key.0)),
+                            LPARAM(0),
+                        )
+                        .unwrap();
+                        for _ in 0..100 {
+                            if !IsWindow(Some(window)).as_bool() {
+                                return;
+                            }
+                            std::thread::sleep(std::time::Duration::from_millis(20));
+                        }
+                        let _ = PostMessageW(Some(window), WM_CLOSE, WPARAM(0), LPARAM(0));
+                        panic!("playlist picker ignored the key");
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                }
+                panic!("playlist picker did not open");
+            });
+            let result = choose_with_initial(
+                HWND::default(),
+                &title,
+                "Video",
+                &["Road · Javno · PLa".into(), "Road · Zasebno · PLb".into()],
+                0,
+                catalog.text("add_to_playlist"),
+                catalog.text("cancel"),
+            )
+            .unwrap();
+            driver.join().unwrap();
+            assert_eq!(result, expected);
+        }
+    }
+
+    #[test]
     fn picker_honors_custom_bindings_without_capturing_other_player_keys() {
         let behavior = PickerBehavior {
             initial_selection: 2,

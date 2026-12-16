@@ -386,6 +386,11 @@ pub trait ShellUi {
     /// `GetForegroundWindow` belongs to the application).
     fn app_is_active(&self) -> bool;
 
+    /// A native dialog owns input even while the background timer is running.
+    fn modal_open(&self) -> bool {
+        false
+    }
+
     /// Windows `RSS_REFRESH_TIMER_ID`: calls
     /// [`crate::Shell::refresh_all_rss_feeds_background`] every
     /// `interval_seconds`, or stops with `None`.
