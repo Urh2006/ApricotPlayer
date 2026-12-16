@@ -6,11 +6,10 @@ use serde_json::Value;
 
 use crate::version::{is_newer_version, parse_version};
 
-/// The Python repository whose releases the app follows.
-pub const GITHUB_RELEASES_API_URL: &str =
-    "https://api.github.com/repos/Urh2006/ApricotPlayer/releases";
+/// Use the permanent repository ID so transfers cannot redirect updates to a reused name.
+pub const GITHUB_RELEASES_API_URL: &str = "https://api.github.com/repositories/1221966598/releases";
 pub const GITHUB_LATEST_RELEASE_API_URL: &str =
-    "https://api.github.com/repos/Urh2006/ApricotPlayer/releases/latest";
+    "https://api.github.com/repositories/1221966598/releases/latest";
 
 /// Python `UPDATE_METADATA_MAX_BYTES`.
 pub const UPDATE_METADATA_MAX_BYTES: u64 = 4_000_000;
@@ -419,6 +418,19 @@ mod tests {
         RUST_BETA_PACKAGE, Release, ReleaseFeed, cumulative_changelog_text, fetch_latest_release,
         fetch_public_releases, release_changelog_text,
     };
+
+    #[test]
+    fn stable_and_beta_follow_the_same_repository_across_transfers() {
+        let releases = super::GITHUB_RELEASES_API_URL;
+        assert_eq!(
+            releases,
+            "https://api.github.com/repositories/1221966598/releases"
+        );
+        assert_eq!(
+            super::GITHUB_LATEST_RELEASE_API_URL,
+            format!("{releases}/latest")
+        );
+    }
 
     struct Feed {
         latest: Result<Option<Value>, String>,

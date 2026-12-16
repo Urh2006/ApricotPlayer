@@ -1,3 +1,11 @@
+# v2.2.2 - WeAreApricot and update continuity
+
+## Project move
+
+- ApricotPlayer is moving to [WeAreApricot](https://github.com/WeAreApricot/ApricotPlayer). Bookmark the project website at https://weareapricot.github.io/ApricotPlayer/ and privacy policy at https://weareapricot.github.io/ApricotPlayer/privacy.html.
+- Update checks now use the permanent GitHub repository ID. You can install this update through the usual update menu. Your profile, playlists, history and update channel stay in place.
+- ApricotPlayer's own code is available under the GNU GPL version 3 or later. The Windows and Mac packages include the license text.
+
 # v2.2.1 - Remove feed
 
 ## Fixed
