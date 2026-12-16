@@ -4,7 +4,7 @@ name: Rust CI
 # reads the repository; it never builds release assets or publishes.
 on:
   push:
-    branches: [main, beta, rust-2.0]
+    branches: [main, beta, rust-2.0, release/2.2]
     paths:
       - "rust/**"
       - ".github/workflows/rust-ci.yml"
@@ -18,7 +18,13 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  pool:
+    uses: ./.github/workflows/runner-pool.yml
+    permissions: {}
+
   test:
+    needs: pool
+    if: ${{ !cancelled() }}
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
     strategy:
@@ -26,9 +32,9 @@ jobs:
       matrix:
         include:
           - name: Windows
-            os: windows-latest
+            os: ${{ needs.pool.outputs.ready == 'true' && 'blacksmith-2vcpu-windows-2025' || 'windows-latest' }}
           - name: macOS
-            os: macos-latest
+            os: ${{ needs.pool.outputs.ready == 'true' && 'blacksmith-6vcpu-macos-latest' || 'macos-latest' }}
     defaults:
       run:
         working-directory: rust

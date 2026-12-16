@@ -12,9 +12,15 @@ on:
         type: string
 
 jobs:
+  pool:
+    uses: ./.github/workflows/runner-pool.yml
+    permissions: {}
+
   release:
+    needs: pool
+    if: ${{ !cancelled() }}
     name: Create GitHub Release
-    runs-on: ubuntu-latest
+    runs-on: ${{ needs.pool.outputs.ready == 'true' && 'blacksmith-2vcpu-ubuntu-2604' || 'ubuntu-latest' }}
     outputs:
       release_tag: ${{ steps.tag.outputs.name }}
     permissions:
@@ -47,7 +53,7 @@ jobs:
         id: notes
         shell: python
         run: |
-          import re, os, sys
+          import re, os
 
           tag = os.environ["TAG_NAME"]
           version = tag.lstrip("v")
@@ -100,10 +106,16 @@ jobs:
               $PRERELEASE_FLAG
           fi
 
+  build_pool:
+    needs: release
+    uses: ./.github/workflows/runner-pool.yml
+    permissions: {}
+
   build:
     name: Build Windows Installer and Portable ZIP
-    needs: release
-    runs-on: windows-latest
+    needs: [release, build_pool]
+    if: ${{ !cancelled() && needs.release.result == 'success' }}
+    runs-on: ${{ needs.build_pool.outputs.ready == 'true' && 'blacksmith-2vcpu-windows-2025' || 'windows-latest' }}
     permissions:
       contents: write
 
