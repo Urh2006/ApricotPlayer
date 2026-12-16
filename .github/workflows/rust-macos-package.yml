@@ -27,9 +27,15 @@ permissions:
   contents: read
 
 jobs:
+  pool:
+    uses: ./.github/workflows/runner-pool.yml
+    permissions: {}
+
   package:
+    needs: pool
+    if: ${{ !cancelled() }}
     name: macOS package
-    runs-on: ${{ vars.USE_BLACKSMITH == 'true' && 'blacksmith-6vcpu-macos-latest' || 'macos-latest' }}
+    runs-on: ${{ needs.pool.outputs.ready == 'true' && 'blacksmith-6vcpu-macos-latest' || 'macos-latest' }}
     defaults:
       run:
         working-directory: rust
