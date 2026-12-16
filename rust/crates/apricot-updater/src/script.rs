@@ -698,6 +698,7 @@ mod macos_tests {
                 .expect("compile smoke executable")
                 .success()
         );
+        fs::remove_file(source).expect("remove smoke source before checking install contents");
         assert!(
             Command::new("codesign")
                 .args(["--force", "--sign", "-"])
