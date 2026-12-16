@@ -14,6 +14,7 @@ pub mod setting;
 pub mod settings_layout;
 pub mod shortcut;
 pub mod spotify;
+pub mod youtube_session;
 
 pub use action::{ActionDefinition, ActionId, ActionScope, PYTHON_BASELINE_ACTIONS, RepeatPolicy};
 pub use announcement::{

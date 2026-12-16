@@ -122,6 +122,63 @@ fn different_letters_search_by_the_start_of_the_row() {
 }
 
 #[test]
+fn several_letters_find_a_country_and_a_space_continues_the_search() {
+    let countries = [
+        "Serbia",
+        "Slovakia",
+        "Slovenia",
+        "South Africa",
+        "Spain",
+        "United Kingdom",
+        "United States",
+    ];
+    let mut typing = TypeAhead::default();
+    let start = Instant::now();
+    let mut current = Some(0);
+    for (step, letter) in "slove".chars().enumerate() {
+        let now = start + Duration::from_millis(150 * step as u64);
+        assert!(typing.takes(letter, now));
+        current = typing
+            .type_character(&countries, current, letter, now)
+            .or(current);
+    }
+    assert_eq!(current, Some(2));
+    assert!(!typing.one_letter());
+
+    // "united s": the space belongs to the running search.
+    let mut typing = TypeAhead::default();
+    let mut current = Some(0);
+    for (step, letter) in "united s".chars().enumerate() {
+        let now = start + Duration::from_millis(100 * step as u64);
+        assert!(typing.takes(letter, now), "{letter:?}");
+        current = typing
+            .type_character(&countries, current, letter, now)
+            .or(current);
+    }
+    assert_eq!(current, Some(6));
+}
+
+#[test]
+fn a_space_or_control_character_alone_is_not_a_search() {
+    let mut typing = TypeAhead::default();
+    let start = Instant::now();
+    assert!(!typing.takes(' ', start));
+    assert!(!typing.takes('\r', start));
+    assert!(typing.takes('č', start));
+    assert!(typing.takes('7', start));
+    assert_eq!(typing.type_character(&ROWS, Some(0), 'p', start), Some(1));
+    assert!(typing.one_letter());
+    assert!(typing.searching(start + Duration::from_millis(900)));
+    assert!(!typing.searching(start + Duration::from_millis(1_100)));
+    assert!(!typing.takes(' ', start + Duration::from_millis(1_100)));
+    assert_eq!(
+        typing.type_character(&ROWS, Some(1), 'p', start + Duration::from_millis(200)),
+        Some(4)
+    );
+    assert!(typing.one_letter());
+}
+
+#[test]
 fn a_pause_starts_a_new_search_and_no_match_keeps_the_selection() {
     let mut typing = TypeAhead::default();
     let start = Instant::now();
@@ -175,6 +232,7 @@ pub(crate) mod equalizer {
     #[derive(Default)]
     pub(crate) struct Ui {
         pub(crate) announcements: Vec<String>,
+        pub(crate) modal_open: bool,
         pub(super) bookmarks: Option<crate::BookmarkDialog>,
         /// What a text prompt returns; `None` cancels.
         pub(super) prompt_answer: Option<String>,
@@ -348,6 +406,9 @@ pub(crate) mod equalizer {
         }
         fn app_is_active(&self) -> bool {
             true
+        }
+        fn modal_open(&self) -> bool {
+            self.modal_open
         }
         fn open_converter(&mut self, _dialog: crate::ConverterDialog) {}
         fn open_settings(&mut self) {}
@@ -895,6 +956,45 @@ mod podcasts {
     }
 
     #[test]
+    fn remove_feed_button_removes_only_the_selected_visible_feed() {
+        let mut shell = super::keyboard::shell();
+        let mut ui = Ui::default();
+        let root = tempfile::tempdir().unwrap();
+        let archive = apricot_storage::RssFeedFile::new(root.path().join("rss_feeds.json"));
+        let legacy = apricot_storage::RssFeedFile::new(root.path().join("legacy/rss_feeds.json"));
+        shell
+            .application
+            .configure_rss_feeds(archive.clone(), &legacy);
+        for (title, category) in [("Alpha", "Music"), ("Beta", "News"), ("Gamma", "News")] {
+            let mut feed = apricot_app::RssFeed::new(
+                title,
+                format!("https://example.com/{title}.xml"),
+                "",
+                vec![],
+                1.0,
+            );
+            feed.category = category.to_owned();
+            shell.application.add_rss_feed(feed).unwrap();
+        }
+        shell.activate_action(&mut ui, "open_podcasts_rss");
+        shell.application.set_rss_category_filter("News");
+        shell.refresh_rss_feeds(&mut ui, true, None);
+        assert_eq!(shell.application.visible_rss_feed_indices(), [1, 2]);
+        ui.selected = Some(0);
+        shell.activate_screen_button(&mut ui, "collection_remove");
+        let feeds = shell.application.rss_feeds();
+        assert_eq!(feeds.len(), 2);
+        assert_eq!(feeds[0].title, "Alpha");
+        assert_eq!(feeds[1].title, "Gamma");
+        assert_eq!(archive.load().unwrap(), feeds);
+        let screen = ui.screens.last().unwrap();
+        assert_eq!(screen.rows.len(), 1);
+        assert!(screen.rows[0].starts_with("Gamma | "));
+        assert_eq!(screen.selected, Some(0));
+        assert!(screen.focus_list);
+    }
+
+    #[test]
     fn a_feed_opens_its_episodes_marks_them_played_and_goes_back() {
         let mut shell = super::keyboard::shell();
         let mut ui = Ui::default();
@@ -1191,6 +1291,124 @@ mod spotify_lists {
         shell.spotify_browse_back(&mut ui);
         assert_eq!(ui.screens.last().unwrap().list_name, "My profile");
         assert_eq!(ui.screens.last().unwrap().selected, Some(2));
+    }
+
+    #[test]
+    #[allow(clippy::too_many_lines)] // One walk through the artist page.
+    fn artist_page_parts_open_as_lists_and_stand_for_the_artist_in_menus() {
+        use apricot_spotify::catalog::{ArtistSection, artist_section_uri};
+        let artist = "spotify:artist:6UOk7DmvqlzWmo6gjhZvn6";
+        let part = |section: ArtistSection, name: &str, count: Option<u64>| CatalogItem {
+            kind: ItemKind::Section,
+            uri: artist_section_uri(artist, section),
+            name: name.to_owned(),
+            subtitle: String::new(),
+            album: "Da Tweekaz".to_owned(),
+            album_uri: String::new(),
+            artist_uri: artist.to_owned(),
+            duration_ms: None,
+            playable: false,
+            explicit: false,
+            uid: None,
+            saved: None,
+            count,
+            editable: false,
+            format: String::new(),
+        };
+        let mut shell = super::keyboard::shell();
+        let mut ui = Ui::default();
+        shell.spotify_browse_test_open(
+            &mut ui,
+            Source::Artist(artist.into()),
+            "Da Tweekaz, artist",
+            vec![
+                part(ArtistSection::Popular, "Popular", Some(10)),
+                part(ArtistSection::Songs, "All songs", None),
+                part(ArtistSection::Singles, "Singles and EPs", Some(157)),
+            ],
+            false,
+        );
+        assert_eq!(
+            ui.screens.last().unwrap().rows,
+            [
+                "Popular, section, 10 items",
+                "All songs, section",
+                "Singles and EPs, section, 157 items"
+            ]
+        );
+        ui.selected = Some(1);
+        // The menu and shared actions act on the artist; Open opens the part.
+        let catalog = shell.catalog();
+        let titles = Vec::new();
+        let context = ContextMenuContext {
+            catalog: &catalog,
+            settings: shell.application.settings(),
+            user_playlist_titles: &titles,
+            queued_download_count: 0,
+        };
+        let menu = commands(&shell.spotify_browse_context_entries(&ui, &context).unwrap());
+        for command in [
+            ContextCommand::SpotifyOpen,
+            ContextCommand::SpotifyPlay,
+            ContextCommand::SpotifyShufflePlay,
+            ContextCommand::SpotifyRadio,
+        ] {
+            assert!(menu.contains(&command), "{command:?}");
+        }
+        assert_eq!(
+            shell.spotify_selected_media(&ui).map(|item| item.id.0),
+            Some(artist.to_owned())
+        );
+        shell.spotify_browse_test_activate(&mut ui);
+        assert_eq!(
+            shell.spotify_browse_test_source(),
+            Some(Source::ArtistSection {
+                artist: artist.into(),
+                section: ArtistSection::Songs,
+            })
+        );
+        assert_eq!(
+            ui.screens.last().unwrap().list_name,
+            "All songs, Da Tweekaz"
+        );
+        // A song of All songs continues with the list, not a Spotify context.
+        shell.spotify_browse_back(&mut ui);
+        assert_eq!(ui.screens.last().unwrap().selected, Some(1));
+        shell.spotify_browse_test_open(
+            &mut ui,
+            Source::ArtistSection {
+                artist: artist.into(),
+                section: ArtistSection::Songs,
+            },
+            "All songs, Da Tweekaz",
+            vec![track("song", "u1")],
+            false,
+        );
+        ui.selected = Some(0);
+        let song = shell.spotify_selected_media(&ui).unwrap();
+        assert_eq!(
+            song.metadata.get("spotify_artist_songs"),
+            Some(&serde_json::Value::String(artist.into()))
+        );
+        assert!(!song.metadata.contains_key("spotify_context"));
+        // Popular songs keep playing in the artist's context.
+        shell.spotify_browse_back(&mut ui);
+        shell.spotify_browse_test_open(
+            &mut ui,
+            Source::ArtistSection {
+                artist: artist.into(),
+                section: ArtistSection::Popular,
+            },
+            "Popular, Da Tweekaz",
+            vec![track("song", "u1")],
+            false,
+        );
+        ui.selected = Some(0);
+        let song = shell.spotify_selected_media(&ui).unwrap();
+        assert_eq!(
+            song.metadata.get("spotify_context"),
+            Some(&serde_json::Value::String(artist.into()))
+        );
     }
 
     #[test]
@@ -1948,6 +2166,33 @@ mod subscriptions {
         let screen = ui.screens.last().unwrap();
         assert!(screen.rows[screen.selected.unwrap()].starts_with(&selected_title));
         assert!(!screen.focus_list);
+    }
+
+    #[test]
+    fn subscriptions_start_at_the_top_from_the_main_menu() {
+        let mut shell = super::keyboard::shell();
+        let mut ui = Ui::default();
+        for title in [
+            "#tag",
+            "4 channel",
+            "Alpha",
+            "Beta",
+            "Gamma",
+            "Delta",
+            "Omega",
+        ] {
+            shell
+                .application
+                .subscribe_to_item(&channel(title), 1.0)
+                .unwrap();
+        }
+        shell.show_main_menu(&mut ui);
+        // The main menu row of Subscriptions is not a subscription.
+        ui.selected = Some(5);
+        shell.activate_action(&mut ui, "open_subscriptions");
+        let screen = ui.screens.last().unwrap();
+        assert_eq!(screen.selected, Some(0));
+        assert!(screen.rows[0].starts_with("#tag"));
     }
 
     #[test]

@@ -386,6 +386,11 @@ pub trait ShellUi {
     /// `GetForegroundWindow` belongs to the application).
     fn app_is_active(&self) -> bool;
 
+    /// A native dialog owns input even while the background timer is running.
+    fn modal_open(&self) -> bool {
+        false
+    }
+
     /// Windows `RSS_REFRESH_TIMER_ID`: calls
     /// [`crate::Shell::refresh_all_rss_feeds_background`] every
     /// `interval_seconds`, or stops with `None`.
@@ -417,6 +422,11 @@ pub trait ShellUi {
     /// Starts or stops polling [`crate::Shell::poll_background`] (Windows
     /// `LOCAL_FOLDER_TIMER_ID` and the other work timers).
     fn set_background_polling(&mut self, active: bool);
+
+    /// Starts or stops the Google Drive sync timer, which calls
+    /// [`crate::Shell::drive_sync_tick`] every
+    /// [`crate::drive_sync::TICK_SECONDS`] outside modal dialogs.
+    fn set_drive_sync_timer(&mut self, _active: bool) {}
 
     /// Windows `restore_from_tray`: shows and activates the window.
     fn restore(&mut self);

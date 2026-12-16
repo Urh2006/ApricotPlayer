@@ -20,6 +20,7 @@ pub enum ContextCommand {
     DownloadAllAudio,
     /// Python `download_all_queued(False)`.
     DownloadAllVideo,
+    Youtube(crate::youtube_account::YoutubeCommand),
     AddFavorite,
     /// Removes the active item from favorites wherever it is shown.
     RemoveFavorite,
@@ -137,6 +138,22 @@ impl ContextMenuContext<'_> {
         ContextMenuEntry::Command {
             label: self.text(key),
             command,
+        }
+    }
+
+    fn youtube_actions(&self, entries: &mut Vec<ContextMenuEntry>, item: Option<&MediaItem>) {
+        use crate::youtube_account::{YoutubeCommand, editable_video};
+        if item.and_then(editable_video).is_some() {
+            entries.push(ContextMenuEntry::Submenu {
+                label: self.text("my_youtube"),
+                entries: [
+                    ("youtube_like", YoutubeCommand::Like),
+                    ("youtube_unlike", YoutubeCommand::Unlike),
+                    ("youtube_add", YoutubeCommand::AddToPlaylist),
+                ]
+                .map(|(key, action)| self.command(key, ContextCommand::Youtube(action)))
+                .to_vec(),
+            });
         }
     }
 
@@ -717,6 +734,7 @@ pub fn results_context_menu(
         );
     }
     if item.is_some() && collection.is_none() {
+        context.youtube_actions(&mut entries, item);
         entries.push(context.add_to_playlist_entry());
     }
     entries
@@ -781,6 +799,7 @@ pub fn favorites_context_menu(
     if has_openable_youtube_channel(item) {
         entries.insert(5, context.shortcut("open_channel", C::OpenChannel));
     }
+    context.youtube_actions(&mut entries, Some(item));
     entries
 }
 
@@ -821,6 +840,7 @@ pub fn history_context_menu(
     if item.is_some_and(has_openable_youtube_channel) {
         entries.insert(6, context.shortcut("open_channel", C::OpenChannel));
     }
+    context.youtube_actions(&mut entries, item);
     entries
 }
 
@@ -879,6 +899,7 @@ pub fn user_playlist_items_context_menu(
     if has_openable_youtube_channel(item) {
         entries.insert(7, context.shortcut("open_channel", C::OpenChannel));
     }
+    context.youtube_actions(&mut entries, Some(item));
     entries.push(context.command("playlist_edit", C::PlayerAction("playlist_edit")));
     entries
 }
@@ -1003,6 +1024,7 @@ pub fn player_context_menu_with_spotify(
     if playlist_item_is_supported(item) {
         entries.push(context.add_to_playlist_entry());
     }
+    context.youtube_actions(&mut entries, Some(item));
     // 2.1 player tools, after the Python entries.
     entries.push(context.command_with_shortcut(
         "audio_processing",
@@ -1250,6 +1272,36 @@ mod tests {
     }
 
     #[test]
+    fn ambiguous_video_targets_never_offer_remote_edits() {
+        use crate::youtube_account::editable_video;
+        let mut item = youtube_video();
+        item.url = Some(
+            "https://www.youtube.com/watch?v=M7lc1UVf-VE"
+                .parse()
+                .unwrap(),
+        );
+        assert_eq!(editable_video(&item), None);
+        item.source = MediaSource::Direct;
+        for url in [
+            "https://www.youtube.com/shorts/dQw4w9WgXcQ?v=M7lc1UVf-VE",
+            "https://youtu.be/dQw4w9WgXcQ?v=M7lc1UVf-VE",
+            "https://youtube.com/watch?v=dQw4w9WgXcQ&v=M7lc1UVf-VE",
+            "https://youtube.com/channel/UCabc?v=dQw4w9WgXcQ",
+        ] {
+            item.url = Some(url.parse().unwrap());
+            assert_eq!(editable_video(&item), None, "{url}");
+        }
+        for url in [
+            "https://www.youtube.com/shorts/dQw4w9WgXcQ",
+            "https://youtu.be/dQw4w9WgXcQ?t=15",
+            "https://music.youtube.com/watch?v=dQw4w9WgXcQ&list=PLabc",
+        ] {
+            item.url = Some(url.parse().unwrap());
+            assert_eq!(editable_video(&item).as_deref(), Some("dQw4w9WgXcQ"));
+        }
+    }
+
+    #[test]
     fn remote_result_matches_python_order_with_channel_and_playlist_submenu() {
         let mut fixture = Fixture::new();
         fixture.playlists = vec!["Road".to_owned(), "Gym".to_owned()];
@@ -1271,6 +1323,7 @@ mod tests {
                 "Open in browser",
                 "Copy direct media URL",
                 "Copy URL",
+                "My YouTube > [Like on YouTube, Remove YouTube like, Add to YouTube playlist]",
                 "Add to playlist > [Road, Gym, Create playlist]",
             ]
         );
@@ -1435,6 +1488,7 @@ mod tests {
                 "Copy direct media URL",
                 "Copy URL",
                 "Remove",
+                "My YouTube > [Like on YouTube, Remove YouTube like, Add to YouTube playlist]",
             ]
         );
         let empty = fixture.with(|context| favorites_context_menu(context, None));
@@ -1476,6 +1530,7 @@ mod tests {
                 "Copy URL",
                 "Remove from history",
                 "Clear history",
+                "My YouTube > [Like on YouTube, Remove YouTube like, Add to YouTube playlist]",
             ]
         );
         let empty = fixture.with(|context| history_context_menu(context, None));
@@ -1519,6 +1574,7 @@ mod tests {
                 "Open channel",
                 "Copy URL",
                 "Copy direct media URL",
+                "My YouTube > [Like on YouTube, Remove YouTube like, Add to YouTube playlist]",
                 "Edit playlist",
             ]
         );
@@ -1571,6 +1627,7 @@ mod tests {
                 "Open in browser",
                 "Close",
                 "Add to playlist",
+                "My YouTube > [Like on YouTube, Remove YouTube like, Add to YouTube playlist]",
                 "Audio processing",
                 "Playback transitions",
             ]

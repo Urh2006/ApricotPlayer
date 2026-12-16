@@ -39,7 +39,19 @@ $PackageDir = Join-Path $ReleaseRoot "ApricotPlayer"
 
 $BuildArguments = @{ OutputDir = $PackageDir; Channel = $Channel; Stable = $true }
 if ($SkipChecks) { $BuildArguments.SkipChecks = $true }
-& (Join-Path $PSScriptRoot "build_local_beta.ps1") @BuildArguments
+$Builder = Join-Path $PSScriptRoot "build_local_beta.ps1"
+$GoogleClient = Join-Path $RustRoot "local-dist\apricot-sync\windows.dpapi"
+if (-not $env:APRICOT_GOOGLE_CLIENT_ID -and (Test-Path -LiteralPath $GoogleClient)) {
+    # Google Drive sync: the registered desktop client is decrypted only for
+    # this build and compiled in; it is never written to disk.
+    $Build = { & $Builder @BuildArguments }.GetNewClosure()
+    & (Join-Path $PSScriptRoot "with_sync_google.ps1") -Platform windows -Command $Build
+} else {
+    if (-not $env:APRICOT_GOOGLE_CLIENT_ID) {
+        Write-Warning "No Google desktop client: Google Drive sync is unavailable in this build"
+    }
+    & $Builder @BuildArguments
+}
 if (-not $?) { throw "The package build failed" }
 $Executable = Join-Path $PackageDir "ApricotPlayer.exe"
 # The executable is a GUI program, so PowerShell must wait for it explicitly.

@@ -113,6 +113,8 @@ use windows::{
 mod audiovault;
 #[path = "backups_win32.rs"]
 mod backups;
+#[path = "drive_sync_win32.rs"]
+mod drive_sync;
 #[path = "file_operations_win32.rs"]
 mod file_operations;
 #[path = "playback_features_win32.rs"]
@@ -123,6 +125,8 @@ mod playlist_tools;
 mod spotify;
 #[path = "spotify_browse_win32.rs"]
 mod spotify_browse;
+#[path = "youtube_account_win32.rs"]
+mod youtube_account;
 
 const ID_MENU_LIST: usize = 1001;
 const ID_OPEN: usize = 1002;
@@ -359,6 +363,8 @@ enum MainView {
     SpotifyAccounts,
     /// Spotify lists: search, library, albums, playlists, artists, shows.
     SpotifyBrowse,
+    /// My `YouTube` (2.2.0).
+    MyYoutube,
     Player,
 }
 
@@ -413,6 +419,16 @@ struct PendingYoutubeResolve {
 struct PendingYoutubePlaylistPlayback {
     token: u64,
     shuffle: bool,
+    /// The whole list is read for something else than playing it.
+    purpose: AllCollectionPurpose,
+}
+
+/// Why a whole `YouTube` list is read.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum AllCollectionPurpose {
+    Play,
+    /// My `YouTube`'s import of the account's subscriptions (2.2.0).
+    ImportSubscriptions,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -454,6 +470,10 @@ struct PendingYoutubeTrendingApi {
 
 struct PendingSubscriptionCheck {
     manual: bool,
+    /// 2.2.0: the uploads feeds are read first; yt-dlp then checks only
+    /// the channels in `queue` that changed (all of them when the feeds
+    /// could not be read).
+    prefilter: Option<Receiver<apricot_app::SubscriptionPrefilter>>,
     queue: VecDeque<(String, String)>,
     current: Option<(u64, String, String)>,
     results: Vec<SubscriptionCheckResult>,
@@ -783,11 +803,17 @@ struct WindowState {
     audiovault_controls: audiovault::Controls,
     spotify_search_controls: spotify_browse::SearchControls,
     audiovault: audiovault::AudiovaultState,
+    my_youtube: youtube_account::MyYoutubeState,
+    /// Google Drive sync; taken out while one of its dialogs runs.
+    drive_sync: Option<apricot_shell::drive_sync::DriveSync>,
     spotify: spotify::SpotifyState,
     spotify_browse: spotify_browse::BrowseState,
 }
 
 pub fn run_application(application: Application, version: &str, start_hidden: bool) -> Result<()> {
+    // Letter search with several letters in every list, drop-down list and
+    // menu of this thread (2.1.5).
+    crate::type_ahead_win32::install();
     // SAFETY: The window, state pointer, controls, and message loop are confined
     // to this thread. Dynamic UTF-16 buffers outlive each Win32 call that uses
     // them, and owned state is released exactly once during WM_DESTROY.
@@ -886,6 +912,7 @@ unsafe fn run_win32(application: Application, version: &str, start_hidden: bool)
     refresh_rss_feeds_on_startup(window);
     configure_app_update_timer(window);
     schedule_startup_update_checks(window);
+    drive_sync::start(window);
     start_integrations(window);
     if !start_hidden {
         show_recording_notice(window);
@@ -1297,6 +1324,14 @@ unsafe extern "system" fn window_proc(
             LRESULT(0)
         }
         WM_SHOW_DOWNLOAD_DETAILS => show_download_progress_details(window),
+        WM_TIMER if wparam.0 == youtube_account::EDIT_TIMER => {
+            youtube_account::poll_edits(window);
+            LRESULT(0)
+        }
+        WM_TIMER if wparam.0 == drive_sync::TIMER_ID => {
+            drive_sync::tick(window);
+            LRESULT(0)
+        }
         WM_TIMER if wparam.0 == YOUTUBE_TIMER_ID => {
             poll_youtube_runtime(window);
             LRESULT(0)
@@ -1483,6 +1518,9 @@ unsafe extern "system" fn window_proc(
         WM_DESTROY => {
             remove_tray_icon(window);
             spotify::shutdown(window);
+            if let Some(state) = state_mut(window) {
+                youtube_account::shutdown(state);
+            }
             let pointer = GetWindowLongPtrW(window, WINDOW_LONG_PTR_INDEX(0)) as *mut WindowState;
             if !pointer.is_null() {
                 let mut state = Box::from_raw(pointer);
@@ -1497,6 +1535,9 @@ unsafe extern "system" fn window_proc(
                 if let Some(notice) = state.source_tools.finish_recording(&catalog) {
                     apricot_shell::save_recording_notice(&mut state.application, &notice);
                 }
+                // The last sync after everything else is saved, so it sees
+                // the position and nothing overwrites what it writes.
+                drive_sync::shutdown(window, &mut state);
                 for cancellation in state.download_cancellations.values() {
                     cancellation.store(true, AtomicOrdering::Release);
                 }
@@ -1510,7 +1551,7 @@ unsafe extern "system" fn window_proc(
                 drop(state);
                 SetWindowLongPtrW(window, WINDOW_LONG_PTR_INDEX(0), 0);
             }
-            apricot_platform::stop_playback_resolver();
+            apricot_platform::stop_warm_processes();
             PostQuitMessage(0);
             LRESULT(0)
         }
@@ -2313,6 +2354,7 @@ unsafe fn create_controls(
         status,
         announcer: crate::announcement_win32::WindowsAnnouncer::new(status),
         model,
+        drive_sync: Some(drive_sync::new_state(&application)),
         application,
         settings_open: false,
         source_tools: apricot_shell::sources::SourcesController::default(),
@@ -2409,6 +2451,7 @@ unsafe fn create_controls(
         audiovault_controls,
         spotify_search_controls,
         audiovault: audiovault::AudiovaultState::default(),
+        my_youtube: youtube_account::MyYoutubeState::default(),
         spotify: spotify::SpotifyState::default(),
         spotify_browse: spotify_browse::BrowseState::default(),
     })
@@ -2533,6 +2576,7 @@ unsafe fn show_list_context_menu(window: HWND, location: LPARAM) {
         return;
     };
     let active_item = active_media_item(window);
+    let mut keep_list_focus = false;
     let catalog = apricot_app::embedded_catalog(&language);
     let model_entries = state(window)
         .and_then(|state| model_context_entries(state, &catalog, view, active_item.as_ref()));
@@ -2580,6 +2624,7 @@ unsafe fn show_list_context_menu(window: HWND, location: LPARAM) {
         resume_deferred_window_work(window);
         let selected = usize::try_from(selected.0).unwrap_or_default();
         if let Some(command) = context_model_command(&model_commands, selected) {
+            keep_list_focus = matches!(command, ContextCommand::Youtube(_));
             execute_context_command(window, command, active_item);
         } else {
             execute_list_context_command(window, selected, view);
@@ -2587,7 +2632,15 @@ unsafe fn show_list_context_menu(window: HWND, location: LPARAM) {
     }
     let _ = DestroyMenu(menu);
     if let Some(state) = state(window) {
-        let _ = SetFocus(Some(active_primary_control(state)));
+        let focus = if keep_list_focus
+            && state.view == MainView::Player
+            && state.embedded_results == Some(view)
+        {
+            state.list
+        } else {
+            active_primary_control(state)
+        };
+        let _ = SetFocus(Some(focus));
     }
 }
 
@@ -2789,6 +2842,11 @@ unsafe fn execute_context_command(
         C::OpenPlaylistVideos => {
             if let Some(item) = active_item {
                 open_youtube_collection(window, item, YoutubeCollectionKind::PlaylistVideos);
+            }
+        }
+        C::Youtube(command) => {
+            if let Some(item) = active_item.as_ref() {
+                youtube_account::edit(window, item, command);
             }
         }
         C::AddToPlaylist => add_active_item_to_user_playlist(window),
@@ -3594,6 +3652,7 @@ unsafe fn set_view_visibility(state: &mut WindowState) {
             | MainView::AudiovaultSearch
             | MainView::AudiovaultResults
             | MainView::SpotifyHub
+            | MainView::MyYoutube
             | MainView::SpotifyAccounts
             | MainView::SpotifyBrowse
     );
@@ -3771,6 +3830,7 @@ const fn view_has_back_button(view: MainView) -> bool {
             | MainView::AudiovaultSearch
             | MainView::AudiovaultResults
             | MainView::SpotifyHub
+            | MainView::MyYoutube
             | MainView::SpotifyAccounts
             | MainView::SpotifyBrowse
     )
@@ -4001,6 +4061,7 @@ unsafe fn activate_selection(window: HWND) {
             MainView::AudiovaultMenu | MainView::AudiovaultSearch | MainView::AudiovaultResults,
         ) => audiovault::activate(window),
         Some(MainView::SpotifyHub | MainView::SpotifyAccounts) => spotify::activate(window),
+        Some(MainView::MyYoutube) => youtube_account::activate(window),
         Some(MainView::SpotifyBrowse) => spotify_browse::activate(window),
         // Python `play_selected` on the empty result list.
         Some(MainView::Search) => {
@@ -4032,6 +4093,7 @@ unsafe fn activate_main_menu_selection(window: HWND) {
             | "current_downloads"
             | "audiovault"
             | "spotify"
+            | "my_youtube"
     );
     let parked = if screen {
         state(window).and_then(|state| park_focus(window, state))
@@ -4139,6 +4201,14 @@ unsafe fn activate_main_menu_item(window: HWND) {
     }
     if item_id == "spotify" {
         spotify::show_hub(window);
+        return;
+    }
+    if item_id == "my_youtube" {
+        youtube_account::show(window);
+        return;
+    }
+    if item_id == "drive_sync" {
+        drive_sync::show(window);
         return;
     }
     if item_id == "sleep_timer" {
@@ -4321,7 +4391,8 @@ unsafe fn open_youtube_collection(
         let catalog = apricot_app::embedded_catalog(&state.application.settings().language);
         let title = match kind {
             YoutubeCollectionKind::PlaylistVideos
-            | YoutubeCollectionKind::SoundcloudArtistTracks => item.title,
+            | YoutubeCollectionKind::SoundcloudArtistTracks
+            | YoutubeCollectionKind::Account(_) => item.title,
             YoutubeCollectionKind::ChannelVideos | YoutubeCollectionKind::ChannelUploads => {
                 format!("{} - {}", item.title, catalog.text("channel_videos"))
             }
@@ -4359,6 +4430,54 @@ unsafe fn open_youtube_collection(
     start_youtube_collection_work(window, work);
 }
 
+/// Reads a whole `YouTube` list on the worker, for `purpose`.
+unsafe fn load_all_youtube_collection(
+    window: HWND,
+    url: &str,
+    kind: YoutubeCollectionKind,
+    purpose: AllCollectionPurpose,
+) {
+    let Some(state) = state_mut(window) else {
+        return;
+    };
+    state.next_youtube_operation_token = state.next_youtube_operation_token.wrapping_add(1).max(1);
+    let token = state.next_youtube_operation_token;
+    let Some(components) = application_directory().map(|path| path.join("components")) else {
+        show_error_message(window, "Application path is unavailable");
+        return;
+    };
+    let config = youtube_session_config(state);
+    match state.youtube_search.start_collection_all(
+        collection_backend(YOUTUBE_BACKEND, kind),
+        &components,
+        config,
+        token,
+        url.to_owned(),
+        kind,
+    ) {
+        Ok(()) => {
+            state.pending_youtube_work = Some(PendingYoutubeListWork::PlaylistPlayback(
+                PendingYoutubePlaylistPlayback {
+                    token,
+                    shuffle: false,
+                    purpose,
+                },
+            ));
+            let _ = SetTimer(
+                Some(window),
+                YOUTUBE_TIMER_ID,
+                YOUTUBE_TIMER_INTERVAL_MS,
+                None,
+            );
+        }
+        Err(error) => {
+            let message = error.to_string();
+            set_status(state, &message, true);
+            show_error_message(window, &message);
+        }
+    }
+}
+
 unsafe fn play_youtube_playlist(window: HWND, item: &apricot_core::MediaItem, shuffle: bool) {
     let Some(url) = item.url.as_ref().map(ToString::to_string) else {
         if let Some(state) = state(window) {
@@ -4391,7 +4510,11 @@ unsafe fn play_youtube_playlist(window: HWND, item: &apricot_core::MediaItem, sh
     ) {
         Ok(()) => {
             state.pending_youtube_work = Some(PendingYoutubeListWork::PlaylistPlayback(
-                PendingYoutubePlaylistPlayback { token, shuffle },
+                PendingYoutubePlaylistPlayback {
+                    token,
+                    shuffle,
+                    purpose: AllCollectionPurpose::Play,
+                },
             ));
             let message = catalog_text(&state.application, "loading_playlist")
                 .replace("{title}", &item.title);
@@ -4641,14 +4764,7 @@ unsafe fn start_media_item_with_options(
         item: item.clone(),
         mode,
     });
-    if item.is_catalog_stream()
-        || !matches!(
-            item.source,
-            apricot_core::MediaSource::Youtube
-                | apricot_core::MediaSource::Soundcloud
-                | apricot_core::MediaSource::Direct
-        )
-    {
+    if !item.starts_through_resolver() {
         let background = std::mem::take(&mut state.background_start);
         start_player_at(
             window,
@@ -4983,7 +5099,11 @@ fn resolved_playback_item(
     if preserve_sequence || original.source == apricot_core::MediaSource::Direct {
         resolved.source = original.source;
         resolved.id = original.id.clone();
-        resolved.url.clone_from(&original.url);
+        // A radio stream found behind a playlist link keeps the stream, so
+        // it plays again without reading the playlist (2.1.5).
+        if !resolved.is_catalog_stream() {
+            resolved.url.clone_from(&original.url);
+        }
     }
     resolved
 }
@@ -5531,6 +5651,7 @@ unsafe fn show_search(window: HWND) {
     set_status(state, &catalog_text(&state.application, "ready"), false);
     layout_controls_state(window, state);
     let _ = SetFocus(Some(state.search_edit));
+    prewarm_search(state);
 }
 
 unsafe fn show_trending(window: HWND) {
@@ -5723,6 +5844,27 @@ fn prewarm_playback_resolver(state: &mut WindowState) {
     });
 }
 
+/// A saved list that plays through yt-dlp starts it as the list opens, so
+/// the first Enter does not wait for yt-dlp to start (2.1.6).
+fn prewarm_for_saved_list(state: &mut WindowState, list: apricot_app::SavedList) {
+    if state.application.saved_list_plays_through_resolver(list) {
+        prewarm_playback_resolver(state);
+    }
+}
+
+/// The search screen starts yt-dlp for the search being typed (2.1.6).
+fn prewarm_search(state: &mut WindowState) {
+    let Some(components) = application_directory().map(|path| path.join("components")) else {
+        return;
+    };
+    let executable = apricot_platform::app_update::preferred_ytdlp_executable(&components);
+    let config = youtube_session_config(state);
+    let requested = state.application.search_results_requested();
+    std::thread::spawn(move || {
+        apricot_platform::ytdlp_youtube::prewarm_search(&executable, config, requested);
+    });
+}
+
 unsafe fn show_media_collection(window: HWND, view: MainView) {
     remember_menu_item(
         window,
@@ -5757,6 +5899,14 @@ unsafe fn show_media_collection(window: HWND, view: MainView) {
     state.view = view;
     refresh_media_collection(state, true);
     layout_controls_state(window, state);
+    prewarm_for_saved_list(
+        state,
+        if view == MainView::History {
+            apricot_app::SavedList::History
+        } else {
+            apricot_app::SavedList::Favorites
+        },
+    );
 }
 
 unsafe fn show_notification_center(window: HWND) {
@@ -5778,6 +5928,7 @@ unsafe fn show_notification_center(window: HWND) {
     // Python `show_notification_center` only moves focus to the list.
     refresh_notification_center(state, true, false, None);
     layout_controls_state(window, state);
+    prewarm_for_saved_list(state, apricot_app::SavedList::Notifications);
 }
 
 unsafe fn show_subscriptions(window: HWND) {
@@ -5807,8 +5958,12 @@ unsafe fn show_subscriptions(window: HWND) {
     );
     set_control_text(state, state.subscription_filter, "filter_category");
     set_control_text(state, state.subscription_set_category, "set_category");
+    // The list still holds the previous screen's rows; its selection is not
+    // a subscription, so the list starts at the top (Urh, 2.2.0).
+    SendMessageW(state.list, LB_RESETCONTENT, None, None);
     refresh_subscriptions(state, true, None);
     layout_controls_state(window, state);
+    prewarm_for_saved_list(state, apricot_app::SavedList::Subscriptions);
 }
 
 unsafe fn show_rss_feeds(window: HWND) {
@@ -7799,8 +7954,13 @@ unsafe fn check_subscriptions(window: HWND, manual: bool) {
         }
         return;
     }
+    let subscriptions = state.application.subscriptions().to_vec();
     state.pending_subscription_check = Some(PendingSubscriptionCheck {
         manual,
+        prefilter: Some(start_subscription_prefilter(
+            subscriptions,
+            state.application.settings().proxy.clone(),
+        )),
         queue,
         current: None,
         results: Vec::new(),
@@ -7819,7 +7979,30 @@ unsafe fn check_subscriptions(window: HWND, manual: bool) {
         YOUTUBE_TIMER_INTERVAL_MS,
         None,
     );
-    start_next_subscription_check(window);
+    // The feeds answer on the timer, then yt-dlp starts.
+}
+
+/// Reads every channel's uploads feed in the background.
+fn start_subscription_prefilter(
+    subscriptions: Vec<apricot_storage::Subscription>,
+    proxy: String,
+) -> Receiver<apricot_app::SubscriptionPrefilter> {
+    let (sender, receiver) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let client = apricot_platform::youtube_uploads_feed::client(&proxy);
+        let fetch = |channel_id: &str| match &client {
+            Ok(client) => {
+                apricot_platform::youtube_uploads_feed::latest_video_ids(client, channel_id)
+            }
+            Err(error) => Err(error.clone()),
+        };
+        let _ = sender.send(apricot_app::prefilter_subscription_checks(
+            &subscriptions,
+            &fetch,
+            16,
+        ));
+    });
+    receiver
 }
 
 unsafe fn configure_subscription_timer(window: HWND) {
@@ -7963,6 +8146,31 @@ unsafe fn start_next_subscription_check(window: HWND) {
 }
 
 unsafe fn poll_subscription_runtime(window: HWND) {
+    let prefiltered = {
+        let Some(pending) =
+            state_mut(window).and_then(|state| state.pending_subscription_check.as_mut())
+        else {
+            return;
+        };
+        match pending.prefilter.as_ref().map(Receiver::try_recv) {
+            None => false,
+            Some(Err(std::sync::mpsc::TryRecvError::Empty)) => return,
+            Some(Ok(prefilter)) => {
+                pending.prefilter = None;
+                pending.results.extend(prefilter.results);
+                pending.queue = prefilter.remaining.into();
+                true
+            }
+            Some(Err(std::sync::mpsc::TryRecvError::Disconnected)) => {
+                pending.prefilter = None;
+                true
+            }
+        }
+    };
+    if prefiltered {
+        start_next_subscription_check(window);
+        return;
+    }
     let update = {
         let Some(state) = state_mut(window) else {
             return;
@@ -8145,6 +8353,7 @@ unsafe fn show_user_playlists(window: HWND) {
     state.view = MainView::UserPlaylists;
     refresh_user_playlists(state, true);
     layout_controls_state(window, state);
+    prewarm_for_saved_list(state, apricot_app::SavedList::UserPlaylists);
 }
 
 unsafe fn open_selected_user_playlist(window: HWND) {
@@ -8187,6 +8396,7 @@ unsafe fn show_user_playlist_items(window: HWND, playlist_index: usize, push_rou
     state.view = MainView::UserPlaylistItems;
     refresh_user_playlist_items(state, true, false);
     layout_controls_state(window, state);
+    prewarm_for_saved_list(state, apricot_app::SavedList::UserPlaylist(playlist_index));
     playlist_tools::start_resolution(window, playlist_index);
 }
 
@@ -8236,6 +8446,10 @@ unsafe fn navigate_back_impl(window: HWND, keep_playing: bool) {
     }
     if state(window).is_some_and(|state| spotify::is_view(state.view)) {
         spotify::back(window);
+        return;
+    }
+    if state(window).is_some_and(|state| youtube_account::is_view(state.view)) {
+        youtube_account::back(window);
         return;
     }
     let Some(state) = state_mut(window) else {
@@ -8321,7 +8535,9 @@ unsafe fn navigate_back_impl(window: HWND, keep_playing: bool) {
         }
         Route::Subscriptions => {
             state.view = MainView::Subscriptions;
+            SendMessageW(state.list, LB_RESETCONTENT, None, None);
             refresh_subscriptions(state, true, None);
+            select_list_index(state.list, saved_index);
             layout_controls_state(window, state);
         }
         Route::RssFeeds => {
@@ -8380,6 +8596,7 @@ unsafe fn navigate_back_impl(window: HWND, keep_playing: bool) {
         Route::SpotifyBrowse => spotify_browse::restore(window),
         Route::SpotifyHub => spotify::show_hub(window),
         Route::SpotifyAccounts => spotify::show_accounts(window, None),
+        Route::MyYoutube => youtube_account::show(window),
         _ => {
             state.application.navigate_main_menu();
             state.view = MainView::MainMenu;
@@ -11102,6 +11319,19 @@ unsafe fn poll_playback_runtime(window: HWND) {
                 let Some(state) = state_mut(window) else {
                     return;
                 };
+                if let Some(item) = current_item.as_ref().filter(|item| {
+                    apricot_shell::my_youtube::wants_mark_watched(&state.application, item)
+                }) && let Some(components) =
+                    application_directory().map(|path| path.join("components"))
+                {
+                    let config = youtube_session_config(state);
+                    apricot_shell::my_youtube::mark_youtube_watched(
+                        &state.application,
+                        item,
+                        &components,
+                        &config,
+                    );
+                }
                 if let Some(item) = current_item {
                     let timestamp = std::time::SystemTime::now()
                         .duration_since(std::time::UNIX_EPOCH)
@@ -11443,20 +11673,24 @@ unsafe fn finish_youtube_playlist_playback(
         let Some(state) = state_mut(window) else {
             return;
         };
-        let shuffle = state
+        let pending = state
             .pending_youtube_work
             .as_ref()
             .and_then(|work| match work {
                 PendingYoutubeListWork::PlaylistPlayback(work) if work.token == token => {
-                    Some(work.shuffle)
+                    Some((work.shuffle, work.purpose))
                 }
                 _ => None,
             });
-        let Some(shuffle) = shuffle else {
+        let Some((shuffle, purpose)) = pending else {
             return;
         };
         state.pending_youtube_work = None;
         stop_youtube_timer(window);
+        if purpose == AllCollectionPurpose::ImportSubscriptions {
+            youtube_account::channels_read(window, items);
+            return;
+        }
         state
             .application
             .prepare_youtube_playlist_playback(token, items, shuffle)
@@ -12249,9 +12483,11 @@ unsafe fn refresh_youtube_collection(state: &mut WindowState, focus: bool) {
     // result list.
     crate::accessibility_win32::set_control_name(state.list, catalog.text("result_list"));
     if collection.phase() == YoutubeCollectionPhase::LoadingInitial {
-        let loading = catalog
-            .text("loading_playlist")
-            .replace("{title}", collection.title());
+        let loading = apricot_app::youtube_account::collection_loading_text(
+            &catalog,
+            collection.kind(),
+            collection.title(),
+        );
         add_list_string(state.list, &loading);
         SendMessageW(state.list, LB_SETCURSEL, Some(WPARAM(0)), None);
         set_status(state, &loading, false);
@@ -13321,6 +13557,7 @@ unsafe fn prompt_cookie_refresh_for_playback(
 
 /// Results of cookie workers: Python's `ui_queue` announcements,
 /// `finish_browser_cookies_export` and the playback retry.
+#[allow(clippy::too_many_lines)] // One arm per cookie event and origin.
 unsafe fn handle_cookie_event(window: HWND, event: crate::cookies_win32::CookieEvent) {
     use crate::cookies_win32::{CookieEvent, CookieExportOrigin};
     let Some(state) = state_mut(window) else {
@@ -13360,6 +13597,9 @@ unsafe fn handle_cookie_event(window: HWND, event: crate::cookies_win32::CookieE
                     set_status(state, &text, true);
                 }
                 CookieExportOrigin::Repair => {}
+                CookieExportOrigin::MyYoutube => {
+                    youtube_account::browser_read(window, &browser, true);
+                }
                 CookieExportOrigin::Playback(token) => {
                     let Some(pending) = state
                         .pending_cookie_playback
@@ -13383,6 +13623,12 @@ unsafe fn handle_cookie_event(window: HWND, event: crate::cookies_win32::CookieE
                 }
             }
         }
+        CookieEvent::YoutubeSignIn { browser, result } => {
+            youtube_account::sign_in_window_ended(window, &browser, *result);
+        }
+        CookieEvent::YoutubeAccountChecked(answer) => {
+            youtube_account::account_checked(window, answer);
+        }
         CookieEvent::Failed { origin, error } => {
             let friendly = apricot_app::comments::friendly_error(&catalog, &error);
             match origin {
@@ -13398,6 +13644,12 @@ unsafe fn handle_cookie_event(window: HWND, event: crate::cookies_win32::CookieE
                     );
                 }
                 CookieExportOrigin::Repair => {}
+                CookieExportOrigin::MyYoutube => {
+                    let browser = apricot_app::cookies::normalized_cookies_browser(
+                        state.application.settings(),
+                    );
+                    youtube_account::browser_read(window, &browser, false);
+                }
                 CookieExportOrigin::Playback(token) => {
                     if state
                         .pending_cookie_playback
@@ -13461,6 +13713,35 @@ unsafe fn set_status(state: &WindowState, message: &str, announce: bool) {
 
 /// A warning with Yes and No, No being the default; focus returns to the
 /// control that had it, as after other message boxes.
+/// Settings, General, Delete all `ApricotPlayer` data (2.1.8): after Yes, a
+/// script deletes the data folder once `ApricotPlayer` has exited, and the
+/// window exits as it does for an update.
+unsafe fn delete_all_data(window: HWND) {
+    let Some(state) = state(window) else {
+        return;
+    };
+    let catalog = apricot_app::embedded_catalog(&state.application.settings().language);
+    if !ask_yes_no(window, &apricot_shell::data_reset::question(&catalog)) {
+        return;
+    }
+    let scheduled = apricot_platform::discover_app_paths()
+        .map_err(|error| error.to_string())
+        .and_then(|paths| apricot_shell::data_reset::schedule(&paths.app_data));
+    if let Err(error) = scheduled {
+        show_error_message(
+            window,
+            &catalog
+                .text("delete_all_data_failed")
+                .replace("{error}", &error),
+        );
+        return;
+    }
+    if let Some(state) = state_mut(window) {
+        state.lifecycle = WindowLifecycle::Exiting;
+    }
+    let _ = DestroyWindow(window);
+}
+
 unsafe fn ask_yes_no(window: HWND, message: &str) -> bool {
     let previous = GetFocus();
     let message = wide(message);
@@ -13800,6 +14081,7 @@ fn view_shortcut_scope(view: MainView) -> (ActionScope, bool) {
         | MainView::AudiovaultSearch
         | MainView::AudiovaultResults
         | MainView::SpotifyHub
+        | MainView::MyYoutube
         | MainView::SpotifyAccounts
         | MainView::SpotifyBrowse => (ActionScope::List, false),
         MainView::Player => (ActionScope::Player, false),
@@ -13940,6 +14222,7 @@ unsafe fn leave_player_for_global_navigation(window: HWND, action_id: &str) {
             | "new_subscription_videos"
             | "open_audiovault"
             | "open_spotify"
+            | "open_my_youtube"
             | "spotify_accounts"
             | "spotify_search"
             | "spotify_library"
@@ -14196,6 +14479,7 @@ unsafe fn activate_action(window: HWND, action_id: &str) {
         "open_playlists" => show_user_playlists(window),
         "open_audiovault" => audiovault::show_menu(window),
         "open_spotify" => spotify::show_hub(window),
+        "open_my_youtube" => youtube_account::show(window),
         "spotify_accounts" => spotify::show_accounts(window, None),
         "spotify_queue" => spotify::show_queue(window),
         "spotify_search" => spotify::show_search(window),
@@ -14360,11 +14644,14 @@ unsafe fn activate_action(window: HWND, action_id: &str) {
         "settings_import" => backups::run(window, apricot_shell::backups::Backup::ImportSettings),
         "bookmarks_export" => backups::run(window, apricot_shell::backups::Backup::ExportBookmarks),
         "bookmarks_import" => backups::run(window, apricot_shell::backups::Backup::ImportBookmarks),
+        apricot_shell::data_reset::ACTION => delete_all_data(window),
         "download_with_options" => download_with_options(window),
         "search_suggestions" => start_search_suggestions(window),
         "cancel_conversion" => cancel_conversions(window),
         "file_converter" => show_converter(window, false),
         "folder_converter" => show_converter(window, true),
+        "open_drive_sync" => drive_sync::show(window),
+        "drive_sync_now" => drive_sync::sync_now(window),
         // Beta 17: they act only on a Spotify song (spotify::transport).
         "spotify_first_track" | "spotify_last_track" => {}
         _ => announce_unimplemented_action(window, action_id),
@@ -14674,6 +14961,7 @@ unsafe fn active_media_item(window: HWND) -> Option<apricot_core::MediaItem> {
         | MainView::AudiovaultSearch
         | MainView::AudiovaultResults
         | MainView::SpotifyHub
+        | MainView::MyYoutube
         | MainView::SpotifyAccounts
         | MainView::SpotifyBrowse => None,
     }
@@ -14850,6 +15138,7 @@ unsafe fn remove_selected_collection_item(window: HWND) {
         }
         MainView::NotificationCenter => remove_notification_at(window, index),
         MainView::Subscriptions => remove_selected_subscription(window),
+        MainView::RssFeeds => remove_selected_rss_feed(window),
         MainView::UserPlaylists => remove_selected_user_playlist(window),
         MainView::UserPlaylistItems => remove_selected_user_playlist_item(window),
         _ => {}
@@ -19087,10 +19376,14 @@ unsafe fn adjust_player_pitch(window: HWND, delta: f64) {
 
 /// Python `reset_speed_pitch_worker`.
 unsafe fn reset_player_speed_pitch(window: HWND) {
-    let speed = state(window).map_or(1.0, |state| {
-        apricot_app::player_start_speed(&state.application.settings().player_speed)
+    let (speed, pitch) = state(window).map_or((1.0, 1.0), |state| {
+        let settings = state.application.settings();
+        (
+            apricot_app::player_start_speed(&settings.player_speed),
+            apricot_app::player_start_pitch(&settings.player_pitch),
+        )
     });
-    if !apply_player_speed(window, speed) || !apply_player_pitch(window, 1.0, None) {
+    if !apply_player_speed(window, speed) || !apply_player_pitch(window, pitch, None) {
         return;
     }
     announce_player_text(
@@ -19098,7 +19391,7 @@ unsafe fn reset_player_speed_pitch(window: HWND) {
         "speed_pitch_reset",
         &[
             ("speed", &format_rate_for_speech(speed)),
-            ("pitch", &format_rate_for_speech(1.0)),
+            ("pitch", &format_rate_for_speech(pitch)),
         ],
     );
     crate::sound_win32::play_default_reached_sound();
@@ -20320,6 +20613,7 @@ unsafe fn open_settings(window: HWND) {
         | MainView::AudiovaultSearch
         | MainView::AudiovaultResults
         | MainView::SpotifyHub
+        | MainView::MyYoutube
         | MainView::SpotifyAccounts
         | MainView::SpotifyBrowse => {}
         MainView::Player => refresh_player(window, state, false, true),
@@ -20487,6 +20781,7 @@ fn active_primary_control(state: &WindowState) -> HWND {
         | MainView::UserPlaylistItems
         | MainView::DownloadQueue
         | MainView::SpotifyHub
+        | MainView::MyYoutube
         | MainView::SpotifyAccounts => state.list,
         MainView::SpotifyBrowse => spotify_browse::primary_control(state),
         MainView::AudiovaultMenu | MainView::AudiovaultSearch | MainView::AudiovaultResults => {

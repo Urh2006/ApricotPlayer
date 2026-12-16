@@ -71,6 +71,11 @@ impl Shell {
         }
         self.view = view;
         self.refresh_media_collection(ui, true, None);
+        self.prewarm_for_saved_list(if history {
+            apricot_app::SavedList::History
+        } else {
+            apricot_app::SavedList::Favorites
+        });
     }
 
     /// Windows `refresh_media_collection`, with the Windows creation order
@@ -227,6 +232,10 @@ impl Shell {
             }
             View::UserPlaylistItems => {
                 self.remove_selected_user_playlist_item(ui);
+                return;
+            }
+            View::RssFeeds => {
+                self.remove_selected_rss_feed(ui);
                 return;
             }
             View::Subscriptions | View::NotificationCenter => {

@@ -147,6 +147,8 @@ define_setting_ids! {
     KeyboardShortcuts => "keyboard_shortcuts",
     MediaAssociationPromptedVersion => "media_association_prompted_version",
     LanguagePrompted => "language_prompted",
+    PlayerPitch => "player_pitch",
+    YoutubeMarkWatched => "youtube_mark_watched",
 }
 
 #[cfg(test)]
@@ -156,9 +158,9 @@ mod tests {
     use super::SettingId;
 
     #[test]
-    fn baseline_contains_127_unique_settings() {
+    fn baseline_contains_129_unique_settings() {
         let keys: HashSet<_> = SettingId::ALL.iter().map(|id| id.key()).collect();
-        assert_eq!(SettingId::ALL.len(), 127);
+        assert_eq!(SettingId::ALL.len(), 129);
         assert_eq!(keys.len(), SettingId::ALL.len());
     }
 }

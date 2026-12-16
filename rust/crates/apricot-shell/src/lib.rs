@@ -15,8 +15,10 @@ mod collections;
 mod comments;
 mod converter;
 mod cookies;
+pub mod data_reset;
 mod download_work;
 mod downloads;
+pub mod drive_sync;
 mod equalizer_dialog;
 mod feature_form;
 pub mod file_manager;
@@ -27,6 +29,7 @@ mod keyboard;
 mod library;
 mod lyrics;
 mod main_menu;
+pub mod my_youtube;
 pub mod playback_features;
 mod player;
 mod player_edit;
@@ -58,6 +61,7 @@ mod ui;
 mod updates;
 mod windows_import;
 mod youtube;
+pub mod youtube_edits;
 pub mod youtube_extras;
 
 pub use audiovault::AudiovaultLogin;
@@ -134,6 +138,8 @@ pub enum View {
     SpotifyHub,
     SpotifyAccounts,
     SpotifyBrowse,
+    /// My `YouTube` (2.2.0).
+    MyYoutube,
     /// Channel subscriptions (Windows `MainView::Subscriptions`).
     Subscriptions,
     /// New videos and episodes (Windows `MainView::NotificationCenter`).
@@ -178,6 +184,9 @@ pub struct Shell {
     cookies: cookies::CookieState,
     audiovault: audiovault::AudiovaultState,
     spotify: spotify::SpotifyState,
+    my_youtube: my_youtube::MyYoutubeState,
+    /// Google Drive sync; taken out while one of its dialogs runs.
+    drive_sync: Option<drive_sync::DriveSync>,
     /// A Settings browser export runs.
     settings_cookie_export_running: bool,
     actions: shell_actions::ActionState,
@@ -192,7 +201,9 @@ impl Shell {
 
     pub fn new(application: Application) -> Self {
         let model = application.main_menu_model();
+        let drive_sync = Some(drive_sync::DriveSync::new(application.app_data_folder()));
         Self {
+            drive_sync,
             application,
             sources: sources::SourcesController::default(),
             pending_saved_iptv: None,
@@ -222,6 +233,7 @@ impl Shell {
             cookies: cookies::CookieState::default(),
             audiovault: audiovault::AudiovaultState::default(),
             spotify: spotify::SpotifyState::default(),
+            my_youtube: my_youtube::MyYoutubeState::default(),
             settings_cookie_export_running: false,
             actions: shell_actions::ActionState::default(),
             windows_import_committed: false,
@@ -273,6 +285,7 @@ impl Shell {
         self.start_rss(ui);
         self.configure_app_update_timer(ui);
         self.schedule_startup_update_checks(ui);
+        ui.set_drive_sync_timer(true);
         if self.spotify.service_running() {
             ui.set_background_polling(true);
         }
@@ -450,6 +463,14 @@ impl Shell {
                 self.show_spotify_hub(ui);
                 return;
             }
+            "my_youtube" => {
+                self.show_my_youtube(ui);
+                return;
+            }
+            "drive_sync" => {
+                self.show_drive_sync(ui);
+                return;
+            }
             "file_converter" | "folder_converter" => {
                 self.show_converter(ui, item.id == "folder_converter");
                 return;
@@ -505,7 +526,19 @@ impl Shell {
             self.run_backup(ui, backup);
             return;
         }
+        if action_id == data_reset::ACTION {
+            self.delete_all_data(ui);
+            return;
+        }
         match action_id {
+            "open_drive_sync" => {
+                self.show_drive_sync(ui);
+                return;
+            }
+            "drive_sync_now" => {
+                self.drive_sync_now(ui);
+                return;
+            }
             "resume_last_session" => {
                 self.resume_last_player_session(ui);
                 return;
@@ -847,6 +880,7 @@ impl Shell {
                 | "new_subscription_videos"
                 | "open_audiovault"
                 | "open_spotify"
+                | "open_my_youtube"
                 | "spotify_accounts"
                 | "spotify_search"
                 | "spotify_library"

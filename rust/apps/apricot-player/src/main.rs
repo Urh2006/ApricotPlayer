@@ -202,18 +202,21 @@ fn unix_timestamp() -> f64 {
         .map_or(0.0, |duration| duration.as_secs_f64())
 }
 
+fn check_package_catalogs() {
+    assert_eq!(SettingId::ALL.len(), 129);
+    // Google Drive adds two shortcuts and one customizable menu item in 2.3.
+    assert_eq!(apricot_core::PYTHON_BASELINE_ACTIONS, 91);
+    assert_eq!(ACTIONS.len(), 236);
+    assert_eq!(CUSTOMIZABLE_MAIN_MENU.len(), 26);
+    assert_eq!(LANGUAGES.len(), 27);
+}
+
 fn run_qualification(arguments: &[std::ffi::OsString]) -> Result<bool, Box<dyn std::error::Error>> {
     if arguments
         .iter()
         .any(|argument| argument == "--qualification-smoke")
     {
-        assert_eq!(SettingId::ALL.len(), 127);
-        // 91 Python actions, the 14 Spotify ones and the 128 of 2.1; 19 Python
-        // menu items, Spotify and the four 2.1 entries.
-        assert_eq!(apricot_core::PYTHON_BASELINE_ACTIONS, 91);
-        assert_eq!(ACTIONS.len(), 233);
-        assert_eq!(CUSTOMIZABLE_MAIN_MENU.len(), 24);
-        assert_eq!(LANGUAGES.len(), 27);
+        check_package_catalogs();
         assert!(!UpdateChannel::LocalOnly.allows_remote_install());
         if cfg!(feature = "release-stable") {
             assert_eq!(apricot_updater::BUILD_CHANNEL, UpdateChannel::Stable);
@@ -412,6 +415,11 @@ fn startup_file_argument(arguments: &[std::ffi::OsString]) -> Option<PathBuf> {
         .iter()
         .find(|argument| !argument.to_string_lossy().starts_with("--"))
         .map(PathBuf::from)
+}
+
+#[test]
+fn package_catalogs_match_the_smoke_check() {
+    check_package_catalogs();
 }
 
 #[cfg(all(test, feature = "release-stable"))]

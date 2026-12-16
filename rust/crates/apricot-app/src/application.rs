@@ -53,6 +53,17 @@ pub enum PlayerNavigationOutcome {
     Unavailable,
 }
 
+/// A saved list that may start yt-dlp ahead of Enter when it opens (2.1.6).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SavedList {
+    Favorites,
+    History,
+    UserPlaylists,
+    UserPlaylist(usize),
+    Notifications,
+    Subscriptions,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct LastSessionResume {
     pub item: MediaItem,
@@ -1288,6 +1299,39 @@ impl Application {
         self.state.navigation.replace(frame);
     }
 
+    /// How many results the next search asks for, as
+    /// [`Self::begin_youtube_search`] does.
+    #[must_use]
+    pub fn search_results_requested(&self) -> u32 {
+        SearchSession::initial_limit(self.settings.current().results_limit)
+    }
+
+    /// The list holds something that plays through yt-dlp, so opening it
+    /// may start yt-dlp for the next Enter (2.1.6). Subscriptions open a
+    /// channel's videos, which play through yt-dlp.
+    #[must_use]
+    pub fn saved_list_plays_through_resolver(&self, list: SavedList) -> bool {
+        let any = |items: &[MediaItem]| items.iter().any(MediaItem::starts_through_resolver);
+        match list {
+            SavedList::Favorites => any(self.favorites()),
+            SavedList::History => self.settings.current().enable_history && any(self.history()),
+            SavedList::UserPlaylists => self
+                .user_playlists()
+                .iter()
+                .any(|playlist| any(&playlist.items)),
+            SavedList::UserPlaylist(index) => self
+                .user_playlists()
+                .get(index)
+                .is_some_and(|playlist| any(&playlist.items)),
+            SavedList::Notifications => self
+                .notifications()
+                .iter()
+                .filter_map(|notification| notification.item.as_ref())
+                .any(MediaItem::starts_through_resolver),
+            SavedList::Subscriptions => !self.subscriptions().is_empty(),
+        }
+    }
+
     /// Starts a `YouTube` search using the current result-limit setting.
     ///
     /// # Errors
@@ -2081,7 +2125,7 @@ impl Application {
                 volume: f64::from(i32::try_from(settings.default_volume).unwrap_or(100)),
                 output_device: settings.audio_output_device.clone(),
                 speed: player_start_speed(&settings.player_speed),
-                pitch: 1.0,
+                pitch: player_start_pitch(&settings.player_pitch),
                 equalizer: None,
             },
             enabled_toggles: toggles,
@@ -2751,9 +2795,8 @@ impl Application {
         availability.podcasts = visibility(settings.enable_podcasts_rss);
         availability.download_count = self.state.downloads.count();
         availability.playback_queue_count = self.state.playback_queue.queue().len();
-        availability.resume = visibility(
-            settings.show_resume_in_menu && self.state.last_player_session.is_available(),
-        );
+        // Customize main menu hides it like any other entry (2.2.0).
+        availability.resume = visibility(self.state.last_player_session.is_available());
         availability
     }
 
@@ -3415,6 +3458,180 @@ impl Application {
         self.save_settings()
     }
 
+    /// Refresh only committed data. Leave navigation and the active player intact.
+    pub fn reload_synced(&mut self, names: &[String]) {
+        let root = self.app_data_folder();
+        for name in names {
+            let path = root.join(name);
+            match name.as_str() {
+                "settings.json" => {
+                    self.settings.reload_synced();
+                    apricot_core::set_short_announcements(
+                        self.settings.current().announcement_verbosity == "short",
+                    );
+                }
+                "favorites.json" | "history.json" => {
+                    let file = MediaListFile::new(path);
+                    let loaded = MediaCollectionController::load(file.clone(), &file);
+                    if name == "favorites.json" {
+                        self.state.favorites = loaded;
+                    } else {
+                        self.state.history = loaded;
+                    }
+                }
+                "bookmarks.json" => {
+                    let file = BookmarkFile::new(path);
+                    self.configure_bookmarks(file.clone(), &file, unix_timestamp());
+                }
+                "subscriptions.json" => {
+                    let file = SubscriptionFile::new(path);
+                    self.configure_subscriptions(file.clone(), &file);
+                }
+                "rss_feeds.json" => {
+                    let file = RssFeedFile::new(path);
+                    self.configure_rss_feeds(file.clone(), &file);
+                }
+                "playlists.json" => {
+                    let file = UserPlaylistFile::new(path);
+                    self.configure_user_playlists(file.clone(), &file);
+                }
+                "playback_positions.json" => {
+                    let file = PlaybackPositionFile::new(path);
+                    self.configure_playback_positions(file.clone(), &file);
+                }
+                "playback_queue.json" => {
+                    let file = PlaybackQueueFile::new(path);
+                    self.configure_playback_queue(file.clone(), &file);
+                }
+                "notifications.json" => {
+                    let file = NotificationFile::new(path);
+                    self.configure_notifications(file.clone(), &file);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// The app data folder (the folder of `settings.json`).
+    pub fn app_data_folder(&self) -> PathBuf {
+        self.settings
+            .settings_file()
+            .parent()
+            .map_or_else(PathBuf::new, Path::to_path_buf)
+    }
+
+    /// The cookies yt-dlp uses: the configured file, otherwise the cache.
+    fn youtube_cookies_path(&self) -> PathBuf {
+        let configured = self.settings.current().cookies_file.trim().to_owned();
+        if configured.is_empty() {
+            self.cached_cookies_file()
+        } else {
+            crate::cookies::expand_cookie_path(&configured)
+        }
+    }
+
+    /// My `YouTube` (2.2.0): the cookies hold a `YouTube` sign-in.
+    /// The cookies carry `YouTube`'s sign-in cookies, not yet confirmed.
+    pub fn youtube_cookies_have_sign_in(&self) -> bool {
+        crate::cookies::cookies_file_has_youtube_login(&self.youtube_cookies_path())
+    }
+
+    pub fn youtube_signed_in(&self) -> bool {
+        let fingerprint = self
+            .youtube_cookies_text()
+            .and_then(|text| crate::youtube_account::sign_in_fingerprint(&text));
+        crate::youtube_account::account_confirmed(&self.app_data_folder(), fingerprint.as_deref())
+            && crate::cookies::cookies_file_has_youtube_login(&self.youtube_cookies_path())
+    }
+
+    /// The cookies text for the account name request.
+    pub fn youtube_cookies_text(&self) -> Option<String> {
+        let bytes = std::fs::read(self.youtube_cookies_path()).ok()?;
+        Some(crate::cookies::decode_cookie_file_bytes(&bytes))
+    }
+
+    pub fn youtube_account_name(&self) -> Option<String> {
+        crate::youtube_account::load_account_name(&self.app_data_folder())
+    }
+
+    /// Apply a sign-in reply only to the session that was actually checked.
+    ///
+    /// # Errors
+    /// The session changed, verification failed or the account could not be saved.
+    pub fn confirm_youtube_sign_in(
+        &self,
+        checked: [u8; 32],
+        answer: Result<Option<String>, String>,
+    ) -> Result<Option<String>, &'static str> {
+        let current = self
+            .youtube_cookies_text()
+            .filter(|text| crate::youtube_account::sign_in_snapshot(text) == checked)
+            .ok_or("download_state_cancelled")?;
+        let name = answer.map_err(|_| "youtube_unconfirmed")?;
+        if let Some(name) = name.as_deref() {
+            let fingerprint = crate::youtube_account::sign_in_fingerprint(&current)
+                .ok_or("youtube_unconfirmed")?;
+            crate::youtube_account::save_account(&self.app_data_folder(), Some(name), &fingerprint)
+                .map_err(|_| "file_action_unavailable")?;
+        }
+        Ok(name)
+    }
+
+    /// My `YouTube`: keeps the cookies of `ApricotPlayer`'s own sign-in window
+    /// and makes its profile the cookie source, so later cookie refreshes
+    /// read the same signed-in profile.
+    ///
+    /// # Errors
+    /// The cookies hold no `YouTube` sign-in, or they cannot be saved.
+    pub fn finish_youtube_sign_in(
+        &mut self,
+        browser: &str,
+        cookies: &[Value],
+    ) -> Result<(), String> {
+        let jar =
+            crate::cookies::youtube_cookie_jar(&crate::cookies::cdp_cookies_to_cookie_jar(cookies));
+        if !crate::cookies::cookie_jar_has_login_cookies(&jar) {
+            return Err("the sign-in holds no YouTube cookies".to_owned());
+        }
+        let cache = self.cached_cookies_file();
+        crate::cookies::save_cookie_jar_to_cache(&jar, &cache)
+            .map_err(|error| error.to_string())?;
+        let mut updated = self.settings.current().clone();
+        crate::cookies::remember_browser_export(&mut updated, &cache, browser);
+        updated.cookies_browser_profile =
+            crate::youtube_account::sign_in_profile(&self.app_data_folder())
+                .to_string_lossy()
+                .into_owned();
+        self.store_cookie_settings(&updated)
+            .map_err(|error| error.to_string())
+    }
+
+    /// My `YouTube`: forgets the sign-in on this computer. The cookie cache and
+    /// `ApricotPlayer`'s own sign-in profile are deleted; a cookie file the
+    /// user chose stays, but is no longer used.
+    ///
+    /// # Errors
+    /// The settings could not be saved.
+    pub fn sign_out_of_youtube(&mut self) -> Result<(), String> {
+        let cache = self.cached_cookies_file();
+        let app_data = self.app_data_folder();
+        let own_profile = crate::youtube_account::sign_in_user_data_dir(&app_data);
+        let mut updated = self.settings.current().clone();
+        updated.cookies_file.clear();
+        updated.cookies_source_file.clear();
+        updated.cookies_source_signature.clear();
+        "none".clone_into(&mut updated.cookies_from_browser);
+        if Path::new(updated.cookies_browser_profile.trim()).starts_with(&own_profile) {
+            crate::cookies::COOKIE_PROFILE_AUTO.clone_into(&mut updated.cookies_browser_profile);
+        }
+        self.store_cookie_settings(&updated)
+            .map_err(|error| error.to_string())?;
+        let _ = std::fs::remove_file(&cache);
+        let _ = std::fs::remove_dir_all(&own_profile);
+        let _ = crate::youtube_account::forget_account(&app_data);
+        Ok(())
+    }
+
     /// Python `effective_cookies_file`: the cookies file for yt-dlp, or empty.
     /// A refreshed source is imported and the settings are saved.
     pub fn effective_cookies_file(&mut self, documents_folders: &[PathBuf]) -> String {
@@ -3574,6 +3791,20 @@ fn unix_timestamp() -> f64 {
 
 /// Python `player_start_speed_value`/`default_speed_value`: accepts an
 /// optional `x` suffix and clamps to the supported 0.25-4.0 range.
+/// The pitch the player starts with, within the reach of the pitch keys
+/// (2.1.8).
+#[must_use]
+pub fn player_start_pitch(value: &str) -> f64 {
+    value
+        .trim()
+        .trim_end_matches(['x', 'X'])
+        .trim()
+        .parse::<f64>()
+        .ok()
+        .filter(|pitch| pitch.is_finite())
+        .map_or(1.0, |pitch| pitch.clamp(0.5, 2.0))
+}
+
 pub fn player_start_speed(value: &str) -> f64 {
     value
         .trim()
@@ -3672,6 +3903,14 @@ mod tests {
             duration_seconds: Some(1_800.0),
             metadata: BTreeMap::new(),
         }
+    }
+
+    #[test]
+    fn player_start_pitch_stays_within_the_pitch_keys() {
+        assert!((super::player_start_pitch("1.25x") - 1.25).abs() < f64::EPSILON);
+        assert!((super::player_start_pitch("0.1") - 0.5).abs() < f64::EPSILON);
+        assert!((super::player_start_pitch("3") - 2.0).abs() < f64::EPSILON);
+        assert!((super::player_start_pitch("") - 1.0).abs() < f64::EPSILON);
     }
 
     #[test]
@@ -4368,7 +4607,7 @@ mod tests {
             &LastPlayerSessionFile::new(root.path().join("stable/last_player_session.json")),
         );
         app.start_player_item(media_item("remembered"));
-        app.set_boolean_setting(SettingId::ShowResumeInMenu, false)
+        app.set_main_menu_item_visible("resume_last_session", false)
             .expect("hide resume menu");
         assert!(
             app.main_menu_model()

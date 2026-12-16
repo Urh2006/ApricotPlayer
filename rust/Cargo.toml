@@ -12,6 +12,7 @@ members = [
     "crates/apricot-playback",
     "crates/apricot-spotify",
     "crates/apricot-storage",
+    "crates/apricot-sync",
     "crates/apricot-test-support",
     "crates/apricot-ui-macos",
     "crates/apricot-ui-windows",
@@ -24,7 +25,7 @@ members = [
 ]
 
 [workspace.package]
-version = "2.1.4"
+version = "2.3.0-beta.1"
 edition = "2024"
 rust-version = "1.98"
 publish = false
@@ -38,6 +39,7 @@ apricot-shell = { path = "crates/apricot-shell" }
 apricot-playback = { path = "crates/apricot-playback" }
 apricot-spotify = { path = "crates/apricot-spotify" }
 apricot-storage = { path = "crates/apricot-storage" }
+apricot-sync = { path = "crates/apricot-sync" }
 apricot-test-support = { path = "crates/apricot-test-support" }
 apricot-ui-macos = { path = "crates/apricot-ui-macos" }
 apricot-ui-windows = { path = "crates/apricot-ui-windows" }

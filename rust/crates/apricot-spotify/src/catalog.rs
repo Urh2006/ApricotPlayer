@@ -73,7 +73,8 @@ impl ItemKind {
     fn from_typename(typename: &str) -> Option<Self> {
         Some(match typename {
             "Track" => Self::Track,
-            "Episode" => Self::Episode,
+            // An audiobook's chapters are episodes (`spotify:episode:`).
+            "Episode" | "Chapter" => Self::Episode,
             "Album" => Self::Album,
             "Artist" => Self::Artist,
             "Playlist" => Self::Playlist,
@@ -170,6 +171,19 @@ fn text<'a>(value: &'a Value, pointer: &str) -> &'a str {
     value.pointer(pointer).and_then(Value::as_str).unwrap_or("")
 }
 
+/// The authors of an audiobook (`authorsV2: [{name}]`).
+fn author_names(list: &Value) -> String {
+    list.as_array()
+        .map(|authors| {
+            authors
+                .iter()
+                .filter_map(|author| author.get("name").and_then(Value::as_str))
+                .collect::<Vec<_>>()
+                .join(", ")
+        })
+        .unwrap_or_default()
+}
+
 fn names(list: &Value) -> String {
     list.pointer("/items")
         .and_then(Value::as_array)
@@ -237,6 +251,7 @@ fn wrapper_uri(value: &Value) -> String {
 }
 
 /// One row from any search, library, album, playlist or show entry.
+#[allow(clippy::too_many_lines)] // One field after another, in `CatalogItem` order.
 pub fn parse_item(value: &Value) -> CatalogItem {
     let Some(node) = entity(value) else {
         return CatalogItem::unavailable(wrapper_uri(value));
@@ -288,9 +303,20 @@ pub fn parse_item(value: &Value) -> CatalogItem {
         ItemKind::Show => text(node, "/publisher/name").to_owned(),
         ItemKind::Episode => {
             let show = text(node, "/podcastV2/data/name");
-            show.to_owned()
+            if show.is_empty() {
+                text(node, "/audiobookV2/data/name").to_owned()
+            } else {
+                show.to_owned()
+            }
         }
-        ItemKind::Audiobook => names(&node["authors"]),
+        ItemKind::Audiobook => {
+            let authors = names(&node["authors"]);
+            if authors.is_empty() {
+                author_names(&node["authorsV2"])
+            } else {
+                authors
+            }
+        }
         _ => String::new(),
     };
     let duration_ms = node
@@ -329,7 +355,12 @@ pub fn parse_item(value: &Value) -> CatalogItem {
             .pointer("/currentUserCapabilities/canEditItems")
             .and_then(Value::as_bool)
             .unwrap_or(false),
-        format: text(node, "/format").to_owned(),
+        // A playlist's format, or a release's type (ALBUM, SINGLE, EP,
+        // COMPILATION) so rows can say single or EP instead of album.
+        format: match text(node, "/format") {
+            "" if kind == ItemKind::Album => text(node, "/type").to_owned(),
+            format => format.to_owned(),
+        },
     }
 }
 
@@ -1283,45 +1314,199 @@ pub async fn playlist(
     })
 }
 
-/// An artist's overview: popular tracks, then albums, singles and
-/// compilations (each opens its release).
-pub async fn artist(api: &Api, session: &Session, uri: &str) -> Result<Collection, ApiError> {
-    let data = api
+/// The parts of an artist page (Urh, 2.1.7): Spotify's overview shows only
+/// the first page of each, so every part opens as its own complete list,
+/// and All songs gathers the songs of every release.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum ArtistSection {
+    Popular,
+    Songs,
+    Albums,
+    Singles,
+    Compilations,
+    AppearsOn,
+    Playlists,
+    Related,
+    /// The artist's biography, shown as text (2.2.0).
+    About,
+}
+
+impl ArtistSection {
+    /// Page order.
+    pub const ALL: [Self; 9] = [
+        Self::Popular,
+        Self::Songs,
+        Self::Albums,
+        Self::Singles,
+        Self::Compilations,
+        Self::AppearsOn,
+        Self::Playlists,
+        Self::Related,
+        Self::About,
+    ];
+
+    const fn key(self) -> &'static str {
+        match self {
+            Self::Popular => "popular",
+            Self::Songs => "songs",
+            Self::Albums => "albums",
+            Self::Singles => "singles",
+            Self::Compilations => "compilations",
+            Self::AppearsOn => "appears_on",
+            Self::Playlists => "playlists",
+            Self::Related => "related",
+            Self::About => "about",
+        }
+    }
+
+    /// The translation key of the row and list name.
+    #[must_use]
+    pub const fn text_key(self) -> &'static str {
+        match self {
+            Self::Popular => "spotify_artist_popular",
+            Self::Songs => "spotify_artist_songs",
+            Self::Albums => "spotify_artist_albums",
+            Self::Singles => "spotify_artist_singles",
+            Self::Compilations => "spotify_artist_compilations",
+            Self::AppearsOn => "spotify_artist_appears_on",
+            Self::Playlists => "spotify_artist_playlists",
+            Self::Related => "spotify_artist_related",
+            Self::About => "spotify_artist_about",
+        }
+    }
+}
+
+/// The row of an artist page that opens `section`.
+#[must_use]
+pub fn artist_section_uri(artist: &str, section: ArtistSection) -> String {
+    format!("apricot:{artist}:{}", section.key())
+}
+
+/// The artist and part an artist page row opens.
+#[must_use]
+pub fn parse_artist_section_uri(uri: &str) -> Option<(String, ArtistSection)> {
+    let rest = uri.strip_prefix("apricot:spotify:artist:")?;
+    let (id, key) = rest.split_once(':')?;
+    let section = ArtistSection::ALL
+        .into_iter()
+        .find(|section| section.key() == key)?;
+    (!id.is_empty()).then(|| (format!("spotify:artist:{id}"), section))
+}
+
+/// The artist a row of an artist page belongs to, so the context menu and
+/// shortcuts (play, follow, radio, copy link) act on the artist there.
+/// Section rows carry the artist's name in `album`.
+#[must_use]
+pub fn artist_of_section_row(row: &CatalogItem) -> Option<CatalogItem> {
+    if row.kind != ItemKind::Section {
+        return None;
+    }
+    let (artist, _) = parse_artist_section_uri(&row.uri)?;
+    Some(CatalogItem {
+        kind: ItemKind::Artist,
+        uri: artist,
+        name: row.album.clone(),
+        subtitle: String::new(),
+        album: String::new(),
+        album_uri: String::new(),
+        artist_uri: String::new(),
+        duration_ms: None,
+        playable: true,
+        explicit: false,
+        uid: None,
+        saved: row.saved,
+        count: None,
+        editable: false,
+        format: String::new(),
+    })
+}
+
+fn artist_section_row(
+    artist: &str,
+    name: &str,
+    section: ArtistSection,
+    count: Option<u64>,
+) -> CatalogItem {
+    CatalogItem {
+        kind: ItemKind::Section,
+        uri: artist_section_uri(artist, section),
+        // The window names the row in the user's language.
+        name: String::new(),
+        subtitle: String::new(),
+        album: name.to_owned(),
+        album_uri: String::new(),
+        artist_uri: artist.to_owned(),
+        duration_ms: None,
+        playable: false,
+        explicit: false,
+        uid: None,
+        saved: None,
+        count,
+        editable: false,
+        format: String::new(),
+    }
+}
+
+async fn artist_overview(api: &Api, session: &Session, uri: &str) -> Result<Value, ApiError> {
+    let mut data = api
         .pathfinder(
             session,
             "queryArtistOverview",
             json!({ "uri": uri, "locale": "", "includePrerelease": true }),
         )
         .await?;
-    let artist = data
-        .get("artistUnion")
-        .ok_or_else(|| ApiError::Shape("queryArtistOverview".into()))?;
-    let mut items = parse_page(&artist["discography"]["topTracks"], 0).items;
-    for section in ["albums", "singles", "compilations"] {
-        let releases = artist
-            .pointer(&format!("/discography/{section}/items"))
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default();
-        for release in releases {
-            // Each release group lists its first release.
-            let release = release
-                .pointer("/releases/items/0")
-                .cloned()
-                .unwrap_or(release);
-            items.push(parse_item(&release));
-        }
-    }
-    if let Some(related) = artist
-        .pointer("/relatedContent/relatedArtists/items")
+    data.get_mut("artistUnion")
+        .map(Value::take)
+        .ok_or_else(|| ApiError::Shape("queryArtistOverview".into()))
+}
+
+/// An artist page: one row for each part that has entries, with its size.
+pub async fn artist(api: &Api, session: &Session, uri: &str) -> Result<Collection, ApiError> {
+    let artist = artist_overview(api, session, uri).await?;
+    let name = text(&artist, "/profile/name").to_owned();
+    let total = |pointer: &str| {
+        artist
+            .pointer(&format!("{pointer}/totalCount"))
+            .and_then(Value::as_u64)
+            .unwrap_or(0)
+    };
+    let popular = artist
+        .pointer("/discography/topTracks/items")
         .and_then(Value::as_array)
-    {
-        items.extend(related.iter().map(parse_item));
+        .map_or(0, Vec::len) as u64;
+    let releases = total("/discography/albums")
+        + total("/discography/singles")
+        + total("/discography/compilations");
+    let about = artist_about_of(&artist);
+    let has_about = !about.is_empty();
+    if let Ok(mut texts) = ARTIST_ABOUT.lock() {
+        texts.insert(uri.to_owned(), about);
     }
-    items.retain(|item| item.kind != ItemKind::Unavailable || !item.uri.is_empty());
+    let items = ArtistSection::ALL
+        .into_iter()
+        .filter_map(|section| {
+            let count = match section {
+                ArtistSection::Popular => Some(popular),
+                // The number of songs is known only once all are read.
+                ArtistSection::Songs => return (releases > 0).then_some((section, None)),
+                ArtistSection::Albums => Some(total("/discography/albums")),
+                ArtistSection::Singles => Some(total("/discography/singles")),
+                ArtistSection::Compilations => Some(total("/discography/compilations")),
+                ArtistSection::AppearsOn => Some(total("/relatedContent/appearsOn")),
+                ArtistSection::Playlists => Some(total("/profile/playlistsV2")),
+                ArtistSection::Related => Some(total("/relatedContent/relatedArtists")),
+                // A text, not a list: no count.
+                ArtistSection::About => return has_about.then_some((section, None)),
+            };
+            count
+                .filter(|count| *count > 0)
+                .map(|count| (section, Some(count)))
+        })
+        .map(|(section, count)| artist_section_row(uri, &name, section, count))
+        .collect();
     Ok(Collection {
         uri: uri.to_owned(),
-        name: text(artist, "/profile/name").to_owned(),
+        name,
         subtitle: String::new(),
         description: String::new(),
         can_edit_items: false,
@@ -1335,6 +1520,378 @@ pub async fn artist(api: &Api, session: &Session, uri: &str) -> Result<Collectio
             next_offset: None,
         },
     })
+}
+
+/// What Spotify's About shows for an artist (2.2.0): the listeners,
+/// followers and world rank, where people listen, the biography and the
+/// artist's links.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct ArtistAbout {
+    pub monthly_listeners: Option<u64>,
+    pub followers: Option<u64>,
+    pub world_rank: Option<u64>,
+    /// City, country and listeners, most listeners first.
+    pub top_cities: Vec<(String, String, u64)>,
+    pub biography: String,
+    /// Name and address.
+    pub links: Vec<(String, String)>,
+}
+
+impl ArtistAbout {
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.monthly_listeners.is_none()
+            && self.followers.is_none()
+            && self.world_rank.is_none()
+            && self.top_cities.is_empty()
+            && self.biography.is_empty()
+            && self.links.is_empty()
+    }
+}
+
+/// `artistUnion` of `queryArtistOverview` as About.
+fn artist_about_of(artist: &Value) -> ArtistAbout {
+    let number = |pointer: &str| {
+        artist
+            .pointer(pointer)
+            .and_then(Value::as_u64)
+            .filter(|value| *value > 0)
+    };
+    let top_cities = artist
+        .pointer("/stats/topCities/items")
+        .and_then(Value::as_array)
+        .map(|cities| {
+            cities
+                .iter()
+                .filter_map(|city| {
+                    let name = text(city, "/city").trim().to_owned();
+                    let listeners = city.get("numberOfListeners").and_then(Value::as_u64)?;
+                    (!name.is_empty())
+                        .then(|| (name, text(city, "/country").trim().to_owned(), listeners))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let links = artist
+        .pointer("/profile/externalLinks/items")
+        .and_then(Value::as_array)
+        .map(|links| {
+            links
+                .iter()
+                .filter_map(|link| {
+                    let url = text(link, "/url").trim().to_owned();
+                    // Spotify writes FACEBOOK; About says Facebook.
+                    let name = text(link, "/name").trim().to_lowercase();
+                    let mut letters = name.chars();
+                    let name = letters.next().map_or_else(String::new, |first| {
+                        first.to_uppercase().chain(letters).collect()
+                    });
+                    (!url.is_empty()).then_some((name, url))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    ArtistAbout {
+        monthly_listeners: number("/stats/monthlyListeners"),
+        followers: number("/stats/followers"),
+        world_rank: number("/stats/worldRank"),
+        top_cities,
+        biography: plain_text(text(artist, "/profile/biography/text")),
+        links,
+    }
+}
+
+/// About of artist pages opened in this run.
+static ARTIST_ABOUT: std::sync::LazyLock<
+    std::sync::Mutex<std::collections::HashMap<String, ArtistAbout>>,
+> = std::sync::LazyLock::new(Default::default);
+
+/// About of an artist whose page was opened, when Spotify gave anything.
+#[must_use]
+pub fn artist_about(artist: &str) -> Option<ArtistAbout> {
+    ARTIST_ABOUT
+        .lock()
+        .ok()?
+        .get(artist)
+        .filter(|about| !about.is_empty())
+        .cloned()
+}
+
+/// Spotify's biography markup as plain text: links keep their words, tags
+/// go, the usual entities become characters.
+fn plain_text(html: &str) -> String {
+    let mut text = String::with_capacity(html.len());
+    let mut in_tag = false;
+    for character in html.chars() {
+        match character {
+            '<' => in_tag = true,
+            '>' if in_tag => in_tag = false,
+            _ if !in_tag => text.push(character),
+            _ => {}
+        }
+    }
+    let text = [
+        ("&nbsp;", " "),
+        ("&quot;", "\""),
+        ("&#39;", "'"),
+        ("&#x27;", "'"),
+        ("&lt;", "<"),
+        ("&gt;", ">"),
+        ("&amp;", "&"),
+    ]
+    .into_iter()
+    .fold(text, |text, (entity, character)| {
+        text.replace(entity, character)
+    });
+    text.lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// A page of release groups (`{items: [{releases: {items}}], totalCount}`):
+/// each group shows its first release.
+fn release_page(list: &Value, offset: u64) -> CatalogPage {
+    let items: Vec<CatalogItem> = list
+        .get("items")
+        .and_then(Value::as_array)
+        .map(|groups| {
+            groups
+                .iter()
+                .map(|group| parse_item(group.pointer("/releases/items/0").unwrap_or(group)))
+                .collect()
+        })
+        .unwrap_or_default();
+    let total = list.get("totalCount").and_then(Value::as_u64);
+    let end = offset + items.len() as u64;
+    CatalogPage {
+        next_offset: total
+            .filter(|total| end < *total && !items.is_empty())
+            .map(|_| end),
+        items,
+        total,
+    }
+}
+
+/// One part of an artist page, page by page; All songs comes whole.
+pub async fn artist_section(
+    api: &std::sync::Arc<Api>,
+    session: &Session,
+    artist: &str,
+    section: ArtistSection,
+    offset: u64,
+) -> Result<CatalogPage, ApiError> {
+    let paged = |operation: &'static str| {
+        api.pathfinder(
+            session,
+            operation,
+            json!({ "uri": artist, "offset": offset, "limit": PAGE, "order": "DATE_DESC" }),
+        )
+    };
+    let mut page = match section {
+        ArtistSection::Popular => {
+            let overview = artist_overview(api, session, artist).await?;
+            let mut page = parse_page(&overview["discography"]["topTracks"], 0);
+            page.next_offset = None;
+            page
+        }
+        ArtistSection::Songs => {
+            let items = artist_songs(api, session, artist).await?;
+            CatalogPage {
+                total: Some(items.len() as u64),
+                items,
+                next_offset: None,
+            }
+        }
+        ArtistSection::Albums => release_page(
+            &paged("queryArtistDiscographyAlbums").await?["artistUnion"]["discography"]["albums"],
+            offset,
+        ),
+        ArtistSection::Singles => release_page(
+            &paged("queryArtistDiscographySingles").await?["artistUnion"]["discography"]["singles"],
+            offset,
+        ),
+        ArtistSection::Compilations => release_page(
+            &paged("queryArtistDiscographyCompilations").await?["artistUnion"]["discography"]["compilations"],
+            offset,
+        ),
+        ArtistSection::AppearsOn => release_page(
+            &paged("queryArtistAppearsOn").await?["artistUnion"]["relatedContent"]["appearsOn"],
+            offset,
+        ),
+        ArtistSection::Playlists => parse_page(
+            &paged("queryArtistPlaylists").await?["artistUnion"]["profile"]["playlistsV2"],
+            offset,
+        ),
+        // About is shown from the page's text and has no list.
+        ArtistSection::About => CatalogPage {
+            items: Vec::new(),
+            total: Some(0),
+            next_offset: None,
+        },
+        ArtistSection::Related => {
+            let data = api
+                .pathfinder(
+                    session,
+                    "queryArtistRelated",
+                    json!({ "uri": artist, "locale": "" }),
+                )
+                .await?;
+            let mut page = parse_page(&data["artistUnion"]["relatedContent"]["relatedArtists"], 0);
+            page.next_offset = None;
+            page
+        }
+    };
+    page.items
+        .retain(|item| item.kind != ItemKind::Unavailable || !item.uri.is_empty());
+    Ok(page)
+}
+
+/// All songs of artists read in this run of the application, newest first:
+/// reading them takes one request for every release, so they are read once.
+static ARTIST_SONGS: std::sync::LazyLock<
+    std::sync::Mutex<std::collections::HashMap<String, Vec<CatalogItem>>>,
+> = std::sync::LazyLock::new(Default::default);
+
+/// Releases read at the same time for All songs.
+const RELEASES_AT_ONCE: usize = 6;
+
+/// The songs of the artist's All songs list, when it was read: playing one
+/// of them continues with the next one of that list.
+#[must_use]
+pub fn artist_song_uris(artist: &str) -> Option<Vec<String>> {
+    let lists = ARTIST_SONGS.lock().ok()?;
+    let items = lists.get(artist)?;
+    Some(items.iter().map(|item| item.uri.clone()).collect())
+}
+
+/// Keeps an artist's All songs list as if it had been read (tests).
+#[cfg(test)]
+pub(crate) fn remember_artist_songs(artist: &str, items: Vec<CatalogItem>) {
+    ARTIST_SONGS
+        .lock()
+        .unwrap()
+        .insert(artist.to_owned(), items);
+}
+
+/// Every song of every album, single, EP and compilation of the artist,
+/// newest release first and in release order; a song that came out again
+/// with the same title and length is listed once, at its newest release.
+pub async fn artist_songs(
+    api: &std::sync::Arc<Api>,
+    session: &Session,
+    artist: &str,
+) -> Result<Vec<CatalogItem>, ApiError> {
+    if let Some(items) = ARTIST_SONGS
+        .lock()
+        .ok()
+        .and_then(|lists| lists.get(artist).cloned())
+    {
+        return Ok(items);
+    }
+    let mut releases: Vec<(String, String)> = Vec::new();
+    let mut offset = 0;
+    loop {
+        let data = api
+            .pathfinder(
+                session,
+                "queryArtistDiscographyAll",
+                json!({ "uri": artist, "offset": offset, "limit": PAGE, "order": "DATE_DESC" }),
+            )
+            .await?;
+        let page = release_page(&data["artistUnion"]["discography"]["all"], offset);
+        releases.extend(
+            page.items
+                .into_iter()
+                .filter(|release| !release.uri.is_empty())
+                .map(|release| (release.uri, release.name)),
+        );
+        match page.next_offset {
+            Some(next) if next > offset && releases.len() < 5_000 => offset = next,
+            _ => break,
+        }
+    }
+    let limit = std::sync::Arc::new(tokio::sync::Semaphore::new(RELEASES_AT_ONCE));
+    let mut reads = tokio::task::JoinSet::new();
+    for (index, (uri, name)) in releases.into_iter().enumerate() {
+        let api = api.clone();
+        let session = session.clone();
+        let limit = limit.clone();
+        reads.spawn(async move {
+            let _permit = limit.acquire_owned().await;
+            let tracks = release_tracks(&api, &session, &uri, &name).await;
+            (index, tracks)
+        });
+    }
+    let mut read = Vec::new();
+    while let Some(joined) = reads.join_next().await {
+        let (index, tracks) =
+            joined.map_err(|error| ApiError::Shape(format!("release read stopped: {error}")))?;
+        read.push((index, tracks?));
+    }
+    read.sort_by_key(|(index, _)| *index);
+    let items = unique_songs(read.into_iter().flat_map(|(_, tracks)| tracks));
+    if let Ok(mut lists) = ARTIST_SONGS.lock() {
+        lists.insert(artist.to_owned(), items.clone());
+    }
+    Ok(items)
+}
+
+/// The tracks of one release, with the release as their album.
+async fn release_tracks(
+    api: &Api,
+    session: &Session,
+    uri: &str,
+    name: &str,
+) -> Result<Vec<CatalogItem>, ApiError> {
+    let mut tracks = Vec::new();
+    let mut offset = 0;
+    loop {
+        let data = api
+            .pathfinder(
+                session,
+                "queryAlbumTracks",
+                json!({ "uri": uri, "offset": offset, "limit": 300 }),
+            )
+            .await?;
+        let page = parse_page(&data["albumUnion"]["tracksV2"], offset);
+        for mut track in page.items {
+            if track.album_uri.is_empty() {
+                uri.clone_into(&mut track.album_uri);
+                name.clone_into(&mut track.album);
+            }
+            // Album uids are not Connect's: these songs play by URI.
+            track.uid = None;
+            tracks.push(track);
+        }
+        match page.next_offset {
+            Some(next) if next > offset => offset = next,
+            _ => return Ok(tracks),
+        }
+    }
+}
+
+/// Keeps the first of songs with the same URI, or with the same title
+/// (ignoring case) and a length within a second.
+fn unique_songs(songs: impl IntoIterator<Item = CatalogItem>) -> Vec<CatalogItem> {
+    let mut kept = Vec::new();
+    let mut uris = std::collections::HashSet::new();
+    let mut lengths: std::collections::HashMap<String, Vec<u64>> = std::collections::HashMap::new();
+    for song in songs {
+        if !song.kind.is_playable_item() || !uris.insert(song.uri.clone()) {
+            continue;
+        }
+        let known = lengths.entry(song.name.to_lowercase()).or_default();
+        if let Some(length) = song.duration_ms {
+            if known.iter().any(|other| other.abs_diff(length) <= 1_000) {
+                continue;
+            }
+            known.push(length);
+        }
+        kept.push(song);
+    }
+    kept
 }
 
 pub async fn show(
@@ -1353,6 +1910,9 @@ pub async fn show(
     let show = data
         .get("podcastUnionV2")
         .ok_or_else(|| ApiError::Shape("queryPodcastEpisodes".into()))?;
+    if text(show, "/__typename") == "Audiobook" {
+        return audiobook(api, session, uri, offset).await;
+    }
     Ok(Collection {
         uri: uri.to_owned(),
         name: text(show, "/name").to_owned(),
@@ -1364,6 +1924,38 @@ pub async fn show(
         revision: String::new(),
         format: String::new(),
         page: parse_page(&show["episodesV2"], offset),
+    })
+}
+
+/// An audiobook (2.2.0): its chapters, which play like podcast episodes
+/// when the account has access to the book.
+pub async fn audiobook(
+    api: &Api,
+    session: &Session,
+    uri: &str,
+    offset: u64,
+) -> Result<Collection, ApiError> {
+    let data = api
+        .pathfinder(
+            session,
+            "queryBookChapters",
+            json!({ "uri": uri, "offset": offset, "limit": PAGE }),
+        )
+        .await?;
+    let book = data
+        .get("podcastUnionV2")
+        .ok_or_else(|| ApiError::Shape("queryBookChapters".into()))?;
+    Ok(Collection {
+        uri: uri.to_owned(),
+        name: text(book, "/name").to_owned(),
+        subtitle: author_names(&book["authorsV2"]),
+        description: String::new(),
+        can_edit_items: false,
+        can_edit_metadata: false,
+        saved: None,
+        revision: String::new(),
+        format: String::new(),
+        page: parse_page(&book["chaptersV2"], offset),
     })
 }
 
@@ -1514,6 +2106,160 @@ pub fn parse_saved_states(data: &Value, uris: &[String]) -> Result<Vec<bool>, Ap
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn audiobook_chapters_are_episodes_and_say_when_they_are_locked() {
+        let chapter = serde_json::json!({
+            "__typename": "ContextChapterV2",
+            "entity": {
+                "__typename": "ChapterResponseWrapper",
+                "_uri": "spotify:episode:0bnJ",
+                "data": {
+                    "__typename": "Chapter",
+                    "uri": "spotify:episode:0bnJ",
+                    "name": "Opening Credits",
+                    "duration": { "totalMilliseconds": 23000 },
+                    "audiobookV2": { "data": { "name": "The Book" } },
+                    "playability": { "playable": false, "reason": "PAYMENT_REQUIRED" }
+                }
+            }
+        });
+        let item = parse_item(&chapter);
+        assert_eq!(item.kind, ItemKind::Episode);
+        assert_eq!(item.name, "Opening Credits");
+        assert_eq!(item.subtitle, "The Book");
+        assert_eq!(item.duration_ms, Some(23000));
+        assert!(!item.playable);
+        let book = serde_json::json!({
+            "__typename": "AudiobookResponseWrapper",
+            "data": {
+                "__typename": "Audiobook",
+                "uri": "spotify:show:6SJQ",
+                "name": "The Book",
+                "authorsV2": [{ "name": "A. Author" }, { "name": "B. Author" }]
+            }
+        });
+        let item = parse_item(&book);
+        assert_eq!(item.kind, ItemKind::Audiobook);
+        assert_eq!(item.subtitle, "A. Author, B. Author");
+    }
+
+    #[test]
+    fn artist_page_rows_open_their_part_and_stand_for_the_artist() {
+        let artist = "spotify:artist:6UOk7DmvqlzWmo6gjhZvn6";
+        for section in ArtistSection::ALL {
+            let uri = artist_section_uri(artist, section);
+            assert_eq!(
+                parse_artist_section_uri(&uri),
+                Some((artist.to_owned(), section))
+            );
+        }
+        assert_eq!(
+            parse_artist_section_uri("apricot:spotify:user:x:playlists"),
+            None
+        );
+        assert_eq!(
+            parse_artist_section_uri("apricot:spotify:artist::songs"),
+            None
+        );
+        assert_eq!(
+            parse_artist_section_uri("apricot:spotify:artist:a:other"),
+            None
+        );
+        let row = artist_section_row(artist, "Da Tweekaz", ArtistSection::Singles, Some(157));
+        assert_eq!((row.kind, row.count), (ItemKind::Section, Some(157)));
+        let owner = artist_of_section_row(&row).unwrap();
+        assert_eq!(
+            (owner.kind, owner.uri.as_str(), owner.name.as_str()),
+            (ItemKind::Artist, artist, "Da Tweekaz")
+        );
+        let mut other = row.clone();
+        other.uri = "spotify:section:home".into();
+        assert!(artist_of_section_row(&other).is_none());
+    }
+
+    #[test]
+    fn a_biography_reads_as_plain_text() {
+        assert_eq!(
+            plain_text(
+                "<p>Da Tweekaz &amp; friends</p>\n  <a href=\"spotify:artist:x\">Sub Zero</a> &quot;live&quot;  "
+            ),
+            "Da Tweekaz & friends\nSub Zero \"live\""
+        );
+        assert_eq!(plain_text(""), "");
+    }
+
+    #[test]
+    fn release_pages_show_each_first_release_with_its_type_and_page_on() {
+        let list = json!({ "totalCount": 157, "items": [
+            { "releases": { "items": [{ "uri": "spotify:album:a", "name": "FUEGO",
+                "type": "SINGLE", "date": { "year": 2026 } }] } },
+            { "releases": { "items": [{ "uri": "spotify:album:b", "name": "Shine",
+                "type": "EP", "date": { "year": 2025 } }] } }
+        ]});
+        let page = release_page(&list, 50);
+        let rows: Vec<_> = page
+            .items
+            .iter()
+            .map(|item| {
+                (
+                    item.kind,
+                    item.name.as_str(),
+                    item.format.as_str(),
+                    item.subtitle.as_str(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                (ItemKind::Album, "FUEGO", "SINGLE", "2026"),
+                (ItemKind::Album, "Shine", "EP", "2025")
+            ]
+        );
+        assert_eq!((page.total, page.next_offset), (Some(157), Some(52)));
+        let final_page = release_page(&json!({ "totalCount": 52, "items": list["items"] }), 50);
+        assert_eq!(final_page.next_offset, None);
+    }
+
+    #[test]
+    fn all_songs_keep_the_newest_release_of_a_song_that_came_out_again() {
+        let song = |uri: &str, name: &str, length: u64| CatalogItem {
+            kind: ItemKind::Track,
+            uri: uri.into(),
+            name: name.into(),
+            subtitle: String::new(),
+            album: String::new(),
+            album_uri: String::new(),
+            artist_uri: String::new(),
+            duration_ms: Some(length),
+            playable: true,
+            explicit: false,
+            uid: None,
+            saved: None,
+            count: None,
+            editable: false,
+            format: String::new(),
+        };
+        let kept = unique_songs([
+            song("spotify:track:new", "Sun Goes Down", 180_000),
+            // The same recording on an older album.
+            song("spotify:track:old", "sun goes down", 180_600),
+            // Another mix has another length.
+            song("spotify:track:mix", "Sun Goes Down", 260_000),
+            song("spotify:track:new", "Sun Goes Down", 180_000),
+            song("spotify:track:other", "Fuego", 170_000),
+        ]);
+        let uris: Vec<_> = kept.iter().map(|song| song.uri.as_str()).collect();
+        assert_eq!(
+            uris,
+            [
+                "spotify:track:new",
+                "spotify:track:mix",
+                "spotify:track:other"
+            ]
+        );
+    }
 
     #[test]
     fn playlist_library_membership_is_distinct_from_profile_publication() {

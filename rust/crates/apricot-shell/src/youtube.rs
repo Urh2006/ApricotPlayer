@@ -250,6 +250,10 @@ pub(crate) enum PendingList {
         token: u64,
         shuffle: bool,
     },
+    /// My `YouTube`: every subscribed channel of the account, to import.
+    ImportSubscriptions {
+        token: u64,
+    },
     Trending(crate::trending::PendingTrending),
 }
 
@@ -258,7 +262,7 @@ impl PendingList {
         match self {
             Self::Search(work) => work.generation,
             Self::Collection(work) => work.generation,
-            Self::PlaylistPlayback { token, .. } => *token,
+            Self::PlaylistPlayback { token, .. } | Self::ImportSubscriptions { token } => *token,
             Self::Trending(pending) => pending.work.generation,
         }
     }
@@ -343,7 +347,11 @@ fn resolved_playback_item(
     if preserve_sequence || original.source == MediaSource::Direct {
         resolved.source = original.source;
         resolved.id = original.id.clone();
-        resolved.url.clone_from(&original.url);
+        // A radio stream found behind a playlist link keeps the stream, so
+        // it plays again without reading the playlist (2.1.5).
+        if !resolved.is_catalog_stream() {
+            resolved.url.clone_from(&original.url);
+        }
     }
     resolved
 }
@@ -766,7 +774,10 @@ impl Shell {
             Some(PendingList::Collection(_)) => {
                 let _ = self.application.cancel_pending_youtube_collection();
             }
-            Some(PendingList::PlaylistPlayback { .. }) | None => {}
+            Some(
+                PendingList::PlaylistPlayback { .. } | PendingList::ImportSubscriptions { .. },
+            )
+            | None => {}
         }
         self.youtube.pending_resolve = None;
         self.youtube.pending_trending_api = None;
@@ -876,7 +887,10 @@ impl Shell {
                 let _ = self.application.fail_search(generation, message);
                 (true, false)
             }
-            Some(PendingList::PlaylistPlayback { .. }) | None => (true, false),
+            Some(
+                PendingList::PlaylistPlayback { .. } | PendingList::ImportSubscriptions { .. },
+            )
+            | None => (true, false),
         };
         self.youtube.pending_navigation = None;
         ui.set_status(message, true);
@@ -933,12 +947,7 @@ impl Shell {
             item: item.clone(),
             mode,
         });
-        if item.is_catalog_stream()
-            || !matches!(
-                item.source,
-                MediaSource::Youtube | MediaSource::Soundcloud | MediaSource::Direct
-            )
-        {
+        if !item.starts_through_resolver() {
             self.start_player_at(ui, item, session_shuffle, start_position_seconds);
             return;
         }

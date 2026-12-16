@@ -67,6 +67,7 @@ pub enum SettingsCommand {
     RecordingSettings,
     OpenIntegrations,
     ConverterOptions,
+    DriveSync,
     ExportSettings,
     ImportSettings,
     ExportBookmarks,
@@ -76,6 +77,8 @@ pub enum SettingsCommand {
     SpotifyReleases,
     /// Spotify: check the subscriptions of the active account now (2.1.3).
     CheckSpotifySubscriptions,
+    /// Deletes the whole data folder after `ApricotPlayer` exits (2.1.8).
+    DeleteAllData,
 }
 
 impl SettingsCommand {
@@ -85,10 +88,12 @@ impl SettingsCommand {
         Some(match self {
             Self::OpenIntegrations => "open_integrations",
             Self::GlobalShortcuts => "open_global_shortcuts",
+            Self::DriveSync => "open_drive_sync",
             Self::ExportSettings => "settings_export",
             Self::ImportSettings => "settings_import",
             Self::ExportBookmarks => "bookmarks_export",
             Self::ImportBookmarks => "bookmarks_import",
+            Self::DeleteAllData => "delete_all_data",
             _ => return None,
         })
     }
@@ -401,10 +406,12 @@ impl SettingsScreenModel {
                 label: catalog.text("shortcut_open_global_shortcuts").to_owned(),
             });
             for (command, label) in [
+                (SettingsCommand::DriveSync, "drive_sync"),
                 (SettingsCommand::ExportSettings, "settings_export"),
                 (SettingsCommand::ImportSettings, "settings_import"),
                 (SettingsCommand::ExportBookmarks, "bookmarks_export"),
                 (SettingsCommand::ImportBookmarks, "bookmarks_import"),
+                (SettingsCommand::DeleteAllData, "delete_all_data"),
             ] {
                 controls.push(SettingsControl::Command {
                     command,
@@ -556,10 +563,12 @@ fn general_groups() -> GroupTable {
             vec![
                 Command(C::OpenIntegrations),
                 Command(C::GlobalShortcuts),
+                Command(C::DriveSync),
                 Command(C::ExportSettings),
                 Command(C::ImportSettings),
                 Command(C::ExportBookmarks),
                 Command(C::ImportBookmarks),
+                Command(C::DeleteAllData),
             ],
         ),
     ]
@@ -576,7 +585,6 @@ fn playback_groups() -> GroupTable {
                 Setting(SettingId::AutoplayRelated),
                 Setting(SettingId::EnableBackgroundPlayback),
                 Setting(SettingId::ResumePlayback),
-                Setting(SettingId::ShowResumeInMenu),
                 Setting(SettingId::PlayerStartPaused),
                 Setting(SettingId::PlayerFullscreen),
                 Setting(SettingId::PreferBrowserPlayback),
@@ -615,6 +623,7 @@ fn playback_groups() -> GroupTable {
             "settings_group_speed_pitch",
             vec![
                 Setting(SettingId::PlayerSpeed),
+                Setting(SettingId::PlayerPitch),
                 Setting(SettingId::SpeedAudioMode),
                 Setting(SettingId::PitchMode),
                 Setting(SettingId::SpeedStep),
@@ -757,6 +766,7 @@ fn cookie_groups() -> GroupTable {
                 Setting(SettingId::CookiesBrowserProfile),
                 Command(C::OpenYoutubeLoginProfile),
                 Command(C::ExportBrowserCookies),
+                Setting(SettingId::YoutubeMarkWatched),
                 Setting(SettingId::CookieUserAgent),
             ],
         ),
@@ -1067,6 +1077,11 @@ fn playback_controls(
         "0.25", "0.5", "0.6", "0.7", "0.75", "0.8", "0.9", "1.0", "1.1", "1.2", "1.25", "1.3",
         "1.4", "1.5", "1.75", "2.0",
     ];
+    // The pitch keys reach 0.5 to 2.0.
+    let pitches = [
+        "0.5", "0.6", "0.7", "0.75", "0.8", "0.9", "1.0", "1.1", "1.2", "1.25", "1.3", "1.4",
+        "1.5", "1.75", "2.0",
+    ];
     let audio_modes = [
         ("Rubberband high quality", "speed_audio_mode_rubberband"),
         ("High quality scaletempo2", "speed_audio_mode_scaletempo2"),
@@ -1115,6 +1130,14 @@ fn playback_controls(
             "player_speed",
             &settings.player_speed,
             &playback_rates,
+            SettingsValueType::String,
+            catalog,
+        ),
+        choice_raw(
+            SettingId::PlayerPitch,
+            "player_pitch",
+            &settings.player_pitch,
+            &pitches,
             SettingsValueType::String,
             catalog,
         ),
@@ -1254,12 +1277,6 @@ fn playback_controls(
             SettingId::ResumePlayback,
             "resume_playback",
             settings.resume_playback,
-            catalog,
-        ),
-        checkbox(
-            SettingId::ShowResumeInMenu,
-            "show_resume_in_menu",
-            settings.show_resume_in_menu,
             catalog,
         ),
         SettingsControl::Choice {
@@ -1883,6 +1900,13 @@ fn cookie_controls(
             command: SettingsCommand::ExportBrowserCookies,
             label: catalog.text("export_browser_cookies").to_owned(),
         },
+        // My YouTube (2.2.0).
+        checkbox(
+            SettingId::YoutubeMarkWatched,
+            "youtube_mark_watched",
+            settings.youtube_mark_watched,
+            catalog,
+        ),
         text(SettingId::Proxy, "proxy", &settings.proxy, false, catalog),
         text(
             SettingId::YoutubeDataApiKey,
@@ -2425,9 +2449,10 @@ mod tests {
             Path::new(r"C:\Profile\settings.json"),
             SettingsSection::General,
         );
-        // macOS adds "Import data from Windows" after "Set default player".
+        // macOS adds "Import data from Windows" after "Set default player";
+        // 2.3 adds Sync and backups (Google Drive).
         let mac = usize::from(cfg!(target_os = "macos"));
-        assert_eq!(model.controls.len(), 26 + mac);
+        assert_eq!(model.controls.len(), 28 + mac);
         assert!(matches!(
             &model.controls[0],
             SettingsControl::Choice {
@@ -2539,6 +2564,7 @@ mod tests {
             autoplay: Autoplay::Off,
             library_order: LibraryOrder::Alphabetical,
             key_cache: true,
+            defaults: 1,
         };
         let model = SettingsScreenModel::build_with_spotify(
             &english_catalog(),
@@ -2600,16 +2626,21 @@ mod tests {
         let settings = SettingsDocument::default();
         let expected = [
             // 2.1 adds the yt-dlp channel and appends integrations, global
-            // shortcuts and the four import and export commands.
+            // shortcuts and the four import and export commands; 2.1.8
+            // appends "Delete all ApricotPlayer data"; 2.3 adds Sync and
+            // backups (Google Drive).
             (
                 SettingsSection::General,
-                26 + usize::from(cfg!(target_os = "macos")),
+                28 + usize::from(cfg!(target_os = "macos")),
             ),
-            // 19 Python items, Spotify, the four 2.1 entries and the reset button.
-            (SettingsSection::MainMenu, 25),
+            // 19 Python items, Spotify, My YouTube (2.2.0), the four 2.1
+            // entries, Sync and backups (2.3) and the reset button.
+            (SettingsSection::MainMenu, 27),
             // 2.1 adds "Custom seek amount" and "Open a file from the
             // system with" and appends "Audio processing" and "Playback
             // transitions".
+            // 2.1.8 adds "Playback pitch" after "Playback speed"; 2.2.0
+            // moves the resume menu choice to Customize main menu.
             (SettingsSection::Playback, 40),
             // 2.1 appends "Bass boost intensity".
             (SettingsSection::Equalizer, 4),
@@ -2620,7 +2651,8 @@ mod tests {
             (SettingsSection::Podcasts, 10),
             // 2.1.3 adds Spotify subscription notifications.
             (SettingsSection::Notifications, 6),
-            (SettingsSection::Cookies, 13),
+            // 2.2.0 adds "Mark played videos as watched on YouTube".
+            (SettingsSection::Cookies, 14),
             (SettingsSection::Audiovault, 5),
             // 2.1.3 adds two subscription checkboxes and Check now.
             (SettingsSection::Spotify, 11),
@@ -2653,7 +2685,7 @@ mod tests {
             Path::new("settings.json"),
             SettingsSection::Cookies,
         );
-        assert_eq!(model.controls.len(), 17);
+        assert_eq!(model.controls.len(), 18);
         assert!(model.controls.iter().any(|control| matches!(
             control,
             SettingsControl::Choice {

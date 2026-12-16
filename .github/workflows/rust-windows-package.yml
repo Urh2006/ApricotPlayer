@@ -143,6 +143,10 @@ jobs:
         shell: pwsh
         env:
           RELEASE_CHANNEL: ${{ inputs.release_channel }}
+          # Google Drive sync: the registered Windows desktop client. Without
+          # these secrets the build runs, and sync reports it is unavailable.
+          APRICOT_GOOGLE_CLIENT_ID: ${{ secrets.APRICOT_GOOGLE_CLIENT_ID_WINDOWS }}
+          APRICOT_GOOGLE_CLIENT_SECRET: ${{ secrets.APRICOT_GOOGLE_CLIENT_SECRET_WINDOWS }}
         run: |
           $Channel = if ($env:RELEASE_CHANNEL) { $env:RELEASE_CHANNEL } else { "stable" }
           .\rust\scripts\build_stable_release.ps1 -Channel $Channel

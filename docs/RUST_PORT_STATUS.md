@@ -1627,3 +1627,101 @@ Urhove zahteve z dne 2. 10. 2026:
   dejanj in napake se izgovorijo. Preizkus z nadomestnim NVDA odjemalcem: iskanje in nalaganje
   več rezultatov ne izgovorita ničesar, Enter na rezultatu samo "Playing: naslov". Možnost
   zgovornosti v nastavitvah sledi v beta.2 (Urh).
+
+### Pohitritve iskanja in začetka predvajanja, 2.1.6 (24. 11. 2026)
+
+- **O-23.** Iskanje tipa All in Video ne zažene več vzporednega iskanja Shorts (Python
+  `youtube_search_results_with_shorts`). Izmerjeno 24. 11. 2026: Shorts iskanje traja 7 do 9 s,
+  glavno 1 do 2,5 s, zato Shorts niso bili nikoli vmešani (tudi v Pythonu ne, ki jih vmeša samo,
+  ko so pred glavnimi rezultati), glavno iskanje pa je upočasnil za okoli 0,3 s in tekel še
+  sekunde po njem. Videi kanala še vedno vmešajo Shorts kanala. Tip Video išče z naslovom
+  `results?search_query=...&sp=EgIQAfABAQ==`, kar je ista zahteva kot Pythonov
+  `ytsearch{n}:` (yt-dlp `YoutubeSearchIE._SEARCH_PARAMS`), le da je poizvedba v ASCII in jo
+  zato lahko sprejme ogret yt-dlp. Urh je 24. 11. 2026 naročil ta nabor pohitritev.
+- Ogret yt-dlp za iskanje (`--flat-playlist ... --batch-file -`) se zažene ob odprtju zaslona
+  Search in po vsakem iskanju; vzame ga tudi playlist ali kanal z enakim številom elementov.
+  Ogret resolver se zažene še ob odprtju Favorites, History, Playlists, Subscriptions in
+  Notification center, kadar seznam vsebuje element, ki gre skozi yt-dlp
+  (`MediaItem::starts_through_resolver`), na Windows in Mac. Oba se ustavita ob izhodu
+  (`stop_warm_processes`). Vrstica batch datoteke mora biti ASCII brez " #", ker yt-dlp
+  standardni vhod bere s kodno stranjo sistema in reže komentarje; drugače gre zahteva po
+  hladni poti.
+- Vsak klic z `--dump-single-json` vrne rezultat takoj, ko je prva vrstica en cel JSON;
+  izhod yt-dlp (okoli 0,4 s) počaka nit v ozadju in ga po 10 s ustavi. `YoutubeSearchService`
+  ne pošlje znova enake konfiguracije, ki jo je runtime že potrdil.
+- Meritve z istim yt-dlp 2026.11.23 skozi `YoutubeSearchService`: iskanje 2,6 do 3,7 s pred,
+  1,1 do 2,0 s po (ogreto); predvajanje z ogretim resolverjem 2,8 do 3,2 s pred, 2,4 do 2,6 s
+  po; prvo predvajanje iz Favorites prej hladno 4,4 do 4,5 s, zdaj ogreto 2,4 do 2,6 s. V
+  aplikaciji na ločenem namizju: iskanje 1,26 s in 1,46 s (tudi z "čevapčiči recept"),
+  Favorites zažene ogret resolver brez dodatnega govora, po izhodu ni ostal noben yt-dlp.
+- Ni spremenjeno: izbira HLS formatov (dolgi testi so pokazali, da je DASH slabši), lastno
+  InnerTube iskanje (odločitev: YouTube vedno prek yt-dlp), Spotify, radio in Direct link
+  povezave na druge strani (te pred yt-dlp naredijo en HTTP preizkus za radijski tok).
+
+### Stran Spotify izvajalca po delih, 2.1.7 (25. 11. 2026)
+
+- Urh je 25. 11. 2026 izbral predlog: Enter na izvajalcu odpre seznam delov (Popular, All
+  songs, Albums, Singles and EPs, Compilations, Appears on, Playlists, Related artists),
+  vsak del je svoj popoln seznam, All songs je razvrščen od najnovejše izdaje naprej, ponovljen
+  komad z istim naslovom in dolžino (razlika do 1 s) pa ostane samo pri najnovejši izdaji.
+  Python verzija Spotifyja nima, zato to ni odstopanje od Pythona.
+- Prej je `queryArtistOverview` vrnil eno stran vsakega razdelka (pri Da Tweekaz 10 od 157
+  singlov), singli pa so se brali kot album. Deli zdaj berejo `queryArtistDiscography*`,
+  `queryArtistAppearsOn`, `queryArtistPlaylists` in `queryArtistRelated` po straneh, vrsta
+  izdaje pride iz polja `type` (`CatalogItem.format`).
+- All songs: `queryArtistDiscographyAll` po 50, nato `queryAlbumTracks` za vsako izdajo, 6
+  hkrati; seznam ostane v pomnilniku do izhoda. Pesem iz All songs se predvaja kot Connect
+  seznam skladb (`LoadRequest::from_tracks`, metapodatek `spotify_artist_songs`), zato Next
+  gre na naslednjo pesem seznama. Popular se še vedno predvaja v kontekstu izvajalca.
+- Vrstice strani izvajalca v kontekstnem meniju in bližnjicah predstavljajo izvajalca
+  (`artist_of_section_row`), Open pa odpre izbrani del.
+- Preverjeno v živo na ločenem namizju z nadomestnim NVDA odjemalcem: stran Da Tweekaz v
+  7 s skupaj s prijavo, All songs 336 pesmi v 4,1 s (362 pred odstranitvijo ponovitev), Enter
+  na drugi pesmi izgovori samo "Playing: ...", Next predvaja tretjo pesem seznama, Escape
+  vrne fokus na isto vrstico seznama in strani, Singles and EPs naloži naslednjo stran na koncu.
+
+### Višina ob začetku, brisanje vseh podatkov in polje za naslednji element, 2.1.8 (26. 11. 2026)
+
+- **O-24.** Nastavitev `player_pitch` (Playback pitch, 0,5 do 2,0) za `player_speed`; predvajalnik
+  se začne s to višino, Ctrl+0 vrne hitrost in višino na privzeti vrednosti. Python ima samo
+  privzeto hitrost; Urh je dodatek odobril 26. 11. 2026.
+- **O-25.** Settings, General, Tools and backups: "Delete all ApricotPlayer data". Vprašanje z
+  privzetim No; po Yes skripta (Windows PowerShell z `[IO.Directory]::Delete`, Mac `/bin/sh`)
+  počaka na izhod procesa in izbriše mapo s podatki te izdaje (`data_reset::checked_folder`
+  dovoli samo mapo z imenom identitete), na Macu še Keychain vnose storitve. Python tega nima;
+  Urh je odobril 26. 11. 2026.
+- **O-26.** Polje "Automatically play next item in this player session" se ne pokaže za
+  Spotify in radijske postaje (`radio_station_id`), ker tam nič ne spremeni. Za ostale elemente
+  ostane kot v Pythonu (samo ko je `autoplay_next` izklopljen). Urh, 26. 11. 2026.
+- Preverjeno v živo na ločenem namizju: datoteka se začne z višino 1.25 (Ctrl+0 izgovori "pitch
+  reset to 1.25x"), polje je pri datoteki, pri SomaFM ga ni, No pusti aplikacijo in mapo,
+  fokus se vrne na prejšnjo kontrolo, Yes zapre aplikacijo in mapa izgine v nekaj sekundah.
+
+### Drsnik Default playback volume, 2.1.9 (26. 11. 2026)
+
+- Urh je mislil, da ima privzeto glasnost 33, v resnici pa je imel 300: z vklopljenim
+  "Volume boost on by default" ima drsnik obseg 0 do 300, NVDA pa vrednost domorodnega
+  trackbarja bere kot odstotek obsega (100 od 300 = 33). Drsnik zdaj z
+  `annotate_slider` (`PROPID_ACC_VALUE`) pove dejansko vrednost ("100%", "300%"), tudi ob
+  premiku. Predvajalnik se že prej začne točno z vrednostjo drsnika, obseg 300 z boostom in
+  100 brez ostane. Mac je že prej bral dejansko vrednost. Preverjeno v živo (MSAA name in
+  value za 100 z boostom, 300 z boostom, 80 brez boosta in po premiku na 50).
+
+### My YouTube, 2.2.0 (26. in 27. 11. 2026)
+
+- **O-27.** Urh je 26. 11. 2026 izbral: seznami računa prek yt-dlp (`youtube:recommended`,
+  `subscriptions`, `history`, `watchlater`, `favorites`, `feed/channels`, `feed/playlists`), z
+  piškotki od prvega klica (`account_collection`); vnos My YouTube pod Spotify, skrivljiv;
+  prijava najprej iz brskalnika v Settings, Cookies, sicer lastno okno z lastnim profilom
+  (`youtube_sign_in_with_own_profile`, DevTools piškotki, konča se ob `LOGIN_INFO` ali
+  `SAPISID` za youtube.com); enkraten uvoz naročnin; ime računa z enim bralnim klicem
+  `account/account_menu` (SAPISIDHASH). Python tega nima.
+- **O-28.** Nastavitev `show_resume_in_menu` ni več v Settings; Customize main menu skrije vnos,
+  stara izbira false se ob branju prenese v `main_menu_hidden_actions`.
+- Neobvezno `youtube_mark_watched` (yt-dlp `--mark-watched --simulate` v ozadju ob začetku
+  predvajanja) in About na strani Spotify izvajalca (biografija v oknu za besedilo).
+- Shorts v iskanju niso narejeni: yt-dlp z YouTubovim filtrom Shorts vrne samo en zadetek.
+- Preverjeno na ločenem namizju: My YouTube je takoj pod Spotify, Ctrl+Alt+U odpre zaslon z
+  vrstico Sign in with Google account, Enter odpre Edge z lastnim profilom in izgovori navodilo,
+  ob izhodu aplikacije se okno za prijavo zapre. Prijava, seznami, ime računa in uvoz čakajo na
+  Urhov preizkus s pravim računom.

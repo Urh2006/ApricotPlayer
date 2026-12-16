@@ -60,6 +60,10 @@ impl SettingsController {
         self.draft.current()
     }
 
+    pub(crate) fn reload_synced(&mut self) {
+        *self = Self::load(self.paths.clone(), self.draft.defaults().clone());
+    }
+
     pub fn is_dirty(&self) -> bool {
         self.draft.is_dirty()
     }

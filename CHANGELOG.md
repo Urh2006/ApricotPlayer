@@ -1,3 +1,124 @@
+# v2.3.0-beta.1 - Google Drive sync and My YouTube actions
+
+## Added
+
+- Sync and backups (Google Drive) lets you choose which parts of your ApricotPlayer profile to sync across devices and restore from backups. Encryption is on by default. Media files stay on your devices. Google sign-in may be limited to approved testers during the beta.
+- In the context menu of a YouTube video or the player, open My YouTube to like the video, remove your like or add it to an existing YouTube playlist. Local favorites and playlists stay separate.
+
+## Fixed
+
+- Background checks for new YouTube uploads now use the proxy selected in ApricotPlayer, including the initial check of each channel's feed.
+
+# v2.2.1 - Remove feed
+
+## Fixed
+
+- On Windows and macOS, the Remove feed button in Podcasts and RSS feeds now removes the selected feed and saves the updated list. The button previously did nothing.
+
+# v2.2.0 - My YouTube
+
+## Added
+
+- My YouTube, a new entry in the main menu right below Spotify (Ctrl+Alt+U). Sign in with your Google account and it lists Home (recommended for you), Subscriptions (new videos), Subscribed channels, My playlists, Watch later, Liked videos and your YouTube history. Every list works like search results: Enter plays, more entries load at the end, and the context menu offers download, favorites, playlists and the channel. Escape goes back to the same row of My YouTube. Like every other entry, it can be hidden in Customize main menu.
+- Signing in first offers to read your sign-in from the browser chosen in Settings, Cookies, or from your default browser when none is chosen there. If that browser is open, ApricotPlayer has to close it for this and asks first. Otherwise, or when you choose No, ApricotPlayer opens its own browser window with the Google sign-in; it closes by itself as soon as YouTube knows you, and your own browser and its profiles stay untouched. ApricotPlayer counts you as signed in only once YouTube accepts the sign-in, and when YouTube gives the account name, ApricotPlayer says which account is signed in.
+- Import YouTube subscriptions in My YouTube adds the channels you follow on YouTube to ApricotPlayer's subscriptions, so their new videos reach the Notification center. Channels already there are not added twice, and nothing is ever removed.
+- Sign out of YouTube in My YouTube forgets the sign-in on this computer. Your own browser stays signed in.
+- Settings, Cookies has a new choice, Mark played videos as watched on YouTube. When it is on and you are signed in, every YouTube video you play is also added to your YouTube history. It is on by default.
+- A Spotify artist page has a new part at the end, About, the way Spotify shows it: monthly listeners, followers, the rank in the world, the cities where people listen, the biography and the artist's links, one per line in a text window with Copy and Back.
+- Spotify audiobooks open. Enter on an audiobook lists its chapters, which play like podcast episodes. A chapter your Spotify account has no access to says so, as other unavailable Spotify items do; Spotify sells audiobooks only in some countries.
+
+## Changed
+
+- The setting Show "Resume last playback session" in main menu is gone from Settings, Playback, because Customize main menu already shows or hides that entry. If you had turned it off, the entry stays hidden.
+- Checking subscriptions is much faster. ApricotPlayer first reads YouTube's public list of each channel's newest videos, many channels at a time, and asks yt-dlp only about channels that really have new videos. With about 400 subscriptions a check now takes under a minute instead of many minutes, and new videos still arrive with their full details.
+- Spotify listening history and Remember keys of played Spotify songs are no longer experimental and are on by default, also if you had them off before; you can still turn them off in the Spotify settings. Turning listening history on no longer asks for confirmation.
+
+## Fixed
+
+- Opening Subscriptions now starts at the top of the list. Before, it could skip the first channels, for example those whose names start with # or a number.
+- When a My YouTube list loads, ApricotPlayer now says only "Loading." instead of repeating the list's name.
+
+ApricotPlayer's own subscriptions, history, favorites and playlists stay as they are; the lists of your YouTube account are shown next to them and are read-only.
+
+These changes apply to Windows and macOS. Existing settings and saved data are retained.
+
+# v2.1.9 - Default volume slider reads its real value
+
+## Fixed
+
+- On Windows, the screen reader now reads the real value of Default playback volume in Settings, Playback. With Volume boost on by default the slider goes up to 300, and NVDA used to read its position as a share of that range, so a volume of 100 sounded like 33, and a slider at the top sounded like 100 while the player really started at 300. The slider now says "100%" for a volume of 100 and "300%" at the top, with or without volume boost. The player starts with exactly the volume the slider shows: 100 is normal loudness, and with volume boost you can still raise it above 100 while playing. Without volume boost the slider goes up to 100, as before.
+
+If you had set this slider to its top with volume boost on, your default volume is 300. Set it to 100 in Settings, Playback, to start at normal loudness.
+
+These changes apply to Windows. Existing settings and saved data are retained.
+
+Download **ApricotPlayerSetup.exe** or **ApricotPlayer.zip** for Windows, or **ApricotPlayer-macOS-arm64.dmg** for Apple silicon Macs running macOS 26 or later. The Mac ZIP is used by the in-app updater.
+
+# v2.1.8 - Playback pitch and deleting all data
+
+## Added
+
+- Settings, Playback has a new setting, Playback pitch, right after Playback speed, in the Speed and pitch group. It sets the pitch every item starts with when the player opens, as Playback speed does for the speed, from 0.5 to 2.0. Reset speed and pitch (Ctrl+0) now returns to this pitch instead of always to 1.
+- Settings, General has a new command in Tools and backups: Delete all ApricotPlayer data. It first explains what will be deleted: settings, history, favorites, playlists, bookmarks, playback positions, subscriptions, podcasts, notifications, Spotify and AudioVault sign-ins and cookies. No is the default answer, and the warning suggests exporting your settings and bookmarks first. After Yes, ApricotPlayer closes and deletes its data folder, so it starts as a new installation the next time. Downloaded files and music in your own folders are not deleted. On the Mac, ApricotPlayer's Keychain entries are deleted too.
+
+## Changed
+
+- The player no longer offers "Automatically play next item in this player session" while Spotify or a radio station plays. Spotify plays the next song of an album or playlist by itself, and a radio station has no next item, so the choice changed nothing there. For other items it stays as before, shown only when Automatically play next item is off in Settings.
+
+These changes apply to Windows and macOS. Existing settings and saved data are retained.
+
+Download **ApricotPlayerSetup.exe** or **ApricotPlayer.zip** for Windows, or **ApricotPlayer-macOS-arm64.dmg** for Apple silicon Macs running macOS 26 or later. The Mac ZIP is used by the in-app updater.
+
+# v2.1.7 - All songs of a Spotify artist
+
+## Changed
+
+- A Spotify artist now opens as a short list of parts: Popular, All songs, Albums, Singles and EPs, Compilations, Appears on, Playlists and Related artists. Each row says how many entries it has, and parts the artist does not have are left out. Before, the artist page mixed ten popular songs with only the first ten releases of each kind, so it could look as if that was all the artist had made.
+- Every part opens as its own complete list. Albums, Singles and EPs and Compilations list the newest release first. Long lists load more entries as you reach their end, as other Spotify lists do. Escape goes back to the same row of the artist page.
+- On a row of the artist page, the context menu and the Spotify shortcuts act on the artist, as they do on an artist in search results, so you can play, follow, start a radio or copy the link from there. Open in the context menu opens the selected part, like Enter.
+- Releases in Spotify lists now say whether they are a single, an EP, a compilation or an album, for example "FUEGO, single, 2026".
+
+## Added
+
+- All songs lists every song of the artist's albums, singles, EPs and compilations, newest release first and in the order of each release. A song that came out again with the same title and length, for example as a single and later on an album, is listed once, at its newest release. Reading All songs takes one request for every release, about 4 seconds for an artist with 160 releases, so the list is kept until ApricotPlayer closes and opens at once the next time.
+- Playing a song from All songs continues with the next song of that list.
+
+These changes apply to Windows and macOS. Existing settings and saved data are retained.
+
+Download **ApricotPlayerSetup.exe** or **ApricotPlayer.zip** for Windows, or **ApricotPlayer-macOS-arm64.dmg** for Apple silicon Macs running macOS 26 or later. The Mac ZIP is used by the in-app updater.
+
+# v2.1.6 - Faster YouTube search and playback start
+
+## Changed
+
+- YouTube and SoundCloud searches are faster. The search screen now starts yt-dlp as soon as it opens, so the search you type does not wait for yt-dlp to start, and after each search yt-dlp is ready again for the next one. Searches measured 1.1 to 2 seconds instead of 2.6 to 3.7 seconds. Opening a playlist or channel from the results uses the same head start when it lists as many items as a search.
+- Playing from Favorites, History, your playlists, Subscriptions and the Notification center starts sooner. When such a list holds YouTube, SoundCloud or other web items, ApricotPlayer starts yt-dlp as the list opens, as it already did for search results and Direct link, so the first Enter does not wait for it. The first item played measured about 2.5 seconds instead of about 4.5 seconds.
+- Every YouTube or SoundCloud start, search and list arrives about 0.4 seconds sooner, because ApricotPlayer uses yt-dlp's answer as soon as it is complete instead of waiting for yt-dlp to close.
+
+## Fixed
+
+- A YouTube search of the All or Video type no longer starts a second, hidden search for Shorts. That search took 7 to 9 seconds, so its results were never shown, yet it slowed the main search down and kept running in the background after the results appeared. Channel videos still include the channel's Shorts.
+
+These changes apply to Windows and macOS. Existing settings and saved data are retained.
+
+Download **ApricotPlayerSetup.exe** or **ApricotPlayer.zip** for Windows, or **ApricotPlayer-macOS-arm64.dmg** for Apple silicon Macs running macOS 26 or later. The Mac ZIP is used by the in-app updater.
+
+# v2.1.5 - Letter navigation and My stations
+
+## Added
+
+- Letter navigation now works with several letters in every list, menu and drop-down list on Windows, as it already did in Mac lists. Type the first letters of an item quickly, for example "slov" in the country list of Radio, and the selection moves to the first item that begins with them. After a pause of about a second, typing starts a new search. Typing the same letter again still moves to the next item that begins with it. NVDA reads the new item as it does for a single letter, and nothing else is announced.
+- Radio has My stations, for stations that are not in Radio Browser. Add a station with its name and stream address, then play, edit, delete, copy the address of or add to radio favorites any station in the list. Shift+F2 edits the selected station and Delete deletes it after asking, the same keys as for files. A stream address may also be a .pls or .m3u playlist of the station. With no stations yet, My stations opens the form for adding one. Going back from the player returns to My stations.
+- A direct link to an internet radio stream, or to its .pls or .m3u playlist, now plays at once as a live radio station under the station's name, without a yt-dlp lookup. Song titles the station sends are announced as in Radio.
+
+## Changed
+
+- In the Radio menu, My stations and Surprise me now come just above Radio settings, so the station lists stay together at the top.
+
+These changes apply to Windows and macOS. Existing settings and saved data are retained.
+
+Download **ApricotPlayerSetup.exe** or **ApricotPlayer.zip** for Windows, or **ApricotPlayer-macOS-arm64.dmg** for Apple silicon Macs running macOS 26 or later. The Mac ZIP is used by the in-app updater.
+
 # v2.1.4 - Radio Surprise me
 
 ## Added

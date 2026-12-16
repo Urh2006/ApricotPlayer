@@ -803,6 +803,15 @@ unsafe fn create_bound_control(
                 Some(WPARAM(1)),
                 Some(LPARAM(isize::try_from(value).unwrap_or_default())),
             );
+            // A screen reader reads a trackbar as a percentage of its range,
+            // so a volume of 100 out of 300 sounded like 33 (2.1.9): the
+            // value is announced as it is.
+            crate::accessibility_win32::annotate_slider(
+                control,
+                &label,
+                &slider_value_text(value, unit),
+                false,
+            );
             (
                 Some(label_control),
                 control,
@@ -1107,15 +1116,26 @@ unsafe fn handle_slider_change(window: HWND, lparam: LPARAM) {
     }
 }
 
+/// The value a screen reader announces for a settings slider: "300%" for a
+/// percentage, otherwise the number with its unit.
+fn slider_value_text(value: i64, unit: &str) -> String {
+    match unit {
+        "" => value.to_string(),
+        "percent" => format!("{value}%"),
+        unit => format!("{value} {unit}"),
+    }
+}
+
 unsafe fn update_slider_accessible_name(bound: &BoundControl) {
     let position = SendMessageW(bound.control, TBM_GETPOS, None, None).0;
-    let name = match &bound.binding {
+    match &bound.binding {
         ControlBinding::IntegerSlider { label, unit, .. } => {
-            if unit.is_empty() {
-                format!("{label}, {position}")
-            } else {
-                format!("{label}, {position} {unit}")
-            }
+            crate::accessibility_win32::annotate_slider(
+                bound.control,
+                label,
+                &slider_value_text(i64::try_from(position).unwrap_or_default(), unit),
+                true,
+            );
         }
         ControlBinding::EqualizerBand { label, .. } => {
             let tenths = i32::try_from(position).unwrap_or_default();
@@ -1125,11 +1145,9 @@ unsafe fn update_slider_accessible_name(bound: &BoundControl) {
                 &apricot_app::equalizer::slider_value_text(tenths),
                 true,
             );
-            return;
         }
-        _ => return,
-    };
-    set_window_text(bound.control, &name);
+        _ => {}
+    }
 }
 
 /// Python `on_equalizer_settings_slider` with a running player: the global
@@ -1586,10 +1604,12 @@ unsafe fn handle_settings_command(window: HWND, command: SettingsCommand) {
         SettingsCommand::RecordingSettings => defer_global_action(window, "recording_settings"),
         SettingsCommand::OpenIntegrations
         | SettingsCommand::GlobalShortcuts
+        | SettingsCommand::DriveSync
         | SettingsCommand::ExportSettings
         | SettingsCommand::ImportSettings
         | SettingsCommand::ExportBookmarks
-        | SettingsCommand::ImportBookmarks => {
+        | SettingsCommand::ImportBookmarks
+        | SettingsCommand::DeleteAllData => {
             if let Some(action) = command.deferred_action() {
                 defer_global_action(window, action);
             }
@@ -2675,22 +2695,8 @@ unsafe fn sync_bound_control(
 
 unsafe fn sync_listening_history_control(state: &mut SettingsWindowState, bound: &BoundControl) {
     let app = &mut *state.application;
-    let checked = checkbox_is_checked(bound.control);
-    if checked && !app.spotify_settings().listening_history {
-        let texts = apricot_app::embedded_catalog(&app.settings().language);
-        let owner = windows::Win32::UI::WindowsAndMessaging::GetParent(bound.control)
-            .unwrap_or(state.owner);
-        if !crate::spotify_settings_win32::confirm_listening_history(
-            owner,
-            texts.text("spotify_settings"),
-            texts.text("spotify_listening_history_warning"),
-        ) {
-            SendMessageW(bound.control, BM_SETCHECK, Some(WPARAM(0)), None);
-            let _ = SetFocus(Some(bound.control));
-            return;
-        }
-    }
-    app.set_spotify_listening_history(checked);
+    // 2.2.0 (Urh): no longer experimental, so it is not confirmed.
+    app.set_spotify_listening_history(checkbox_is_checked(bound.control));
 }
 
 unsafe extern "system" fn section_list_proc(

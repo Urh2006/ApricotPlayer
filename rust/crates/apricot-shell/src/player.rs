@@ -653,6 +653,24 @@ impl Shell {
                     self.player_started(ui);
                     self.source_playback_started(ui);
                     self.update_integrations();
+                    if let Some(item) = self
+                        .application
+                        .player_session()
+                        .current_item()
+                        .filter(|item| {
+                            crate::my_youtube::wants_mark_watched(&self.application, item)
+                        })
+                        .cloned()
+                        && let Some(components) = crate::youtube::components_directory()
+                    {
+                        let config = self.youtube_session_config();
+                        crate::my_youtube::mark_youtube_watched(
+                            &self.application,
+                            &item,
+                            &components,
+                            &config,
+                        );
+                    }
                 }
                 PlaybackEvent::MediaInfo(_) => self.source_stream_metadata(ui),
                 PlaybackEvent::Paused(paused) => {
@@ -1085,8 +1103,10 @@ impl Shell {
 
     /// Windows `reset_player_speed_pitch`.
     pub(crate) fn reset_player_speed_pitch(&mut self, ui: &mut dyn ShellUi) {
-        let speed = apricot_app::player_start_speed(&self.application.settings().player_speed);
-        if !self.apply_player_speed(ui, speed) || !self.apply_player_pitch(ui, 1.0, None) {
+        let settings = self.application.settings();
+        let speed = apricot_app::player_start_speed(&settings.player_speed);
+        let pitch = apricot_app::player_start_pitch(&settings.player_pitch);
+        if !self.apply_player_speed(ui, speed) || !self.apply_player_pitch(ui, pitch, None) {
             return;
         }
         self.announce_player_text(
@@ -1094,7 +1114,7 @@ impl Shell {
             "speed_pitch_reset",
             &[
                 ("speed", &format_rate_for_speech(speed)),
-                ("pitch", &format_rate_for_speech(1.0)),
+                ("pitch", &format_rate_for_speech(pitch)),
             ],
         );
         ui.play_default_reached_sound();
@@ -1382,13 +1402,16 @@ impl Shell {
             self.close_player_runtime(ui);
         }
         self.spotify_shutdown();
+        self.my_youtube_shutdown();
         // A recording in progress is finished and saved, not cut off; a
         // failure or a kept "(incomplete)" file is told at the next start.
         let catalog = self.catalog();
         if let Some(message) = self.sources.finish_recording(&catalog) {
             save_recording_notice(&mut self.application, &message);
         }
-        apricot_platform::stop_playback_resolver();
+        ui.set_drive_sync_timer(false);
+        self.drive_sync_shutdown();
+        apricot_platform::stop_warm_processes();
     }
 }
 

@@ -348,7 +348,8 @@ impl Shell {
             | View::AudiovaultMenu
             | View::SpotifyHub
             | View::SpotifyAccounts
-            | View::SpotifyBrowse => None,
+            | View::SpotifyBrowse
+            | View::MyYoutube => None,
         }
     }
 
@@ -448,6 +449,7 @@ impl Shell {
             C::DownloadUserPlaylist => self.download_current_user_playlist(ui),
             C::ClosePlayer => self.close_current_player(ui),
             C::OpenChannel => self.open_item_channel(ui),
+            C::Youtube(command) => self.youtube_edit(ui, item.as_ref(), command),
             C::AddFavorite => self.add_active_favorite(ui),
             C::RemoveFavorite => self.remove_active_favorite(ui),
             C::RemoveSelected => self.remove_selected_collection_item(ui),
