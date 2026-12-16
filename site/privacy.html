@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Privacy policy: ApricotPlayer</title>
   <meta name="description" content="How ApricotPlayer handles your data, including the data it stores in your Google Drive when you turn on sync and backups.">
+  <link rel="canonical" href="https://weareapricot.github.io/ApricotPlayer/privacy.html">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -15,28 +16,33 @@
       <ul>
         <li><a href="./">Home</a></li>
         <li><a href="privacy.html" aria-current="page">Privacy policy</a></li>
-        <li><a href="https://github.com/Urh2006/ApricotPlayer">Source code</a></li>
+        <li><a href="https://github.com/WeAreApricot/ApricotPlayer">Source code</a></li>
       </ul>
     </nav>
   </header>
 
   <main id="content">
     <h1>Privacy policy</h1>
-    <p>Effective 14 December 2026.</p>
-    <p>ApricotPlayer is a desktop media player for Windows and macOS. This policy explains what data the app keeps, what it sends and where, and how you can remove it. In short: ApricotPlayer has no server and no user accounts, and the developer never receives your data.</p>
+    <p>Effective 16 December 2026.</p>
+    <p>WeAreApricot maintains ApricotPlayer for Windows and macOS and this website. You can play local files without an ApricotPlayer account. This policy covers stable and beta versions, including optional <a href="#google">Google Drive sync and backups</a>.</p>
 
     <h2>Data kept on your computer</h2>
-    <p>ApricotPlayer saves your settings, favorites, playlists, history, bookmarks, playback positions, subscriptions, podcast feeds and similar data in your user profile: <code>%APPDATA%\ApricotPlayer</code> on Windows and <code>~/Library/Application Support/ApricotPlayer</code> on Mac. This data stays on your computer unless you turn on Google Drive sync, described below.</p>
+    <p>ApricotPlayer saves your settings, favorites, playlists, history, bookmarks, playback positions, subscriptions, podcast feeds and similar data in your user profile: <code>%APPDATA%\ApricotPlayer</code> on Windows and <code>~/Library/Application Support/ApricotPlayer</code> on Mac. The app keeps the profile until you remove it. Exports, downloads and recordings remain in the folders you chose. Local logs and diagnostic reports can contain paths, URLs and media titles. Review them before sharing.</p>
     <p>ApricotPlayer does not collect analytics, usage statistics or crash reports, and it shows no advertising.</p>
 
     <h2>Services the app contacts</h2>
-    <p>ApricotPlayer connects to online services only to do what you ask: searching and playing YouTube, SoundCloud and Spotify, loading the podcasts, radio and IPTV sources you choose, and checking GitHub for app updates. Those services receive the requests needed for that, under their own privacy policies. ApricotPlayer does not send them anything else.</p>
+    <p>Online services receive your IP address and the requests needed to perform an action, such as a search query, feed URL or media identifier. The app can check GitHub for updates and refresh feeds and subscriptions in the background according to your settings. Update checks include the app version. Downloads come from the release provider.</p>
+    <p>When you sign in to a service, the app may keep credentials, access tokens or browser cookies locally to maintain the session. Treat exported cookies like passwords. Sign out of each service and remove imported cookies and exported copies when you no longer need them.</p>
+    <h3>YouTube</h3>
+    <p>ApricotPlayer uses YouTube API Services for features such as video details and comments. The <a href="https://www.youtube.com/t/terms">YouTube Terms of Service</a> and <a href="https://policies.google.com/privacy">Google Privacy Policy</a> apply. My YouTube uses your signed-in session to load account content. If you enable watch history reporting, the app sends playback activity to YouTube. Actions such as liking a video or adding it to a playlist change your YouTube account. Manage those changes on YouTube. Removing the local profile does not erase your online history.</p>
+    <h3>Other providers</h3>
+    <p>Spotify receives playback requests and changes you make to your library and playlists. Optional listening-history reporting is off by default. AudioVault receives sign-in requests when you connect. SoundCloud, podcast hosts, radio stations, IPTV providers and other sources receive requests for the content you select. Each provider handles those requests under its own policy.</p>
 
     <h2 id="google">Google Drive sync and backups</h2>
-    <p>Sync and backups through Google Drive are optional and off until you connect your Google account in the app.</p>
+    <p>Available from the 2.3 beta, sync and backups through Google Drive are optional and off until you connect your Google account in the app.</p>
 
     <h3>What ApricotPlayer can access</h3>
-    <p>When you connect, ApricotPlayer asks Google for these two permissions and no others:</p>
+    <p>When you connect Google Drive, ApricotPlayer requests two Drive permissions.</p>
     <ul>
       <li><strong>Its own app folder</strong> (<code>drive.appdata</code>): a hidden folder in your Google Drive that only ApricotPlayer can see. It holds the shared sync data.</li>
       <li><strong>Files it creates</strong> (<code>drive.file</code>): the folder <em>ApricotPlayer Backups</em> and the backup files in it.</li>
@@ -52,7 +58,7 @@
     <p>Your media files are never uploaded. Web addresses that contain a login, password or token, and local addresses such as <code>localhost</code>, IP addresses and <code>.local</code> names, stay on your computer. Settings sync only from a fixed list of ordinary preferences; passwords, sign-ins and cookies for other services are never synced.</p>
 
     <h3>Encryption</h3>
-    <p>Encryption is on by default. ApricotPlayer encrypts your data on your computer (Argon2id and XChaCha20-Poly1305) before uploading it, with a password and a recovery key that only you have. Neither Google nor the developer can read encrypted data, and it cannot be recovered without your password or recovery key. If you turn encryption off, your data is stored unencrypted in your own Google Drive, where it remains private to your Google account.</p>
+    <p>Encryption is on by default. ApricotPlayer encrypts your data on your computer (Argon2id and XChaCha20-Poly1305) before uploading it, with a password and a recovery key that only you have. Keep the recovery key separate from your computer. WeAreApricot cannot reset your encryption password or recover your encrypted data. If you turn encryption off, your data is stored unencrypted in your own Google Drive, where it remains private to your Google account.</p>
 
     <h3>How your Google sign-in is kept</h3>
     <p>ApricotPlayer signs in through Google's own sign-in page in your browser; it never sees your Google password. The sign-in it receives is stored protected on your computer: encrypted for your Windows user account on Windows, and in the Keychain on Mac. Your sync password is stored in the same way.</p>
@@ -69,15 +75,19 @@
       <li><strong>Your computer:</strong> use <em>Delete all ApricotPlayer data</em> in the app's settings, or delete the data folder named above.</li>
     </ul>
 
+    <h2>This website and support</h2>
+    <p>GitHub Pages hosts this site and logs visitor IP addresses for security. See the <a href="https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement">GitHub Privacy Statement</a>. These pages use no analytics scripts, advertising or tracking cookies. GitHub also hosts our downloads and public issue tracker.</p>
+    <p>What you post in a public issue is visible to anyone. Do not post passwords, cookies, recovery keys, tokens, private URLs or unedited diagnostic reports. You can edit or remove your own comments on GitHub.</p>
+
     <h2>Changes to this policy</h2>
     <p>If this policy changes, the new version is published on this page with a new effective date.</p>
 
     <h2>Contact</h2>
-    <p>Ask a question or report a privacy concern on the <a href="https://github.com/Urh2006/ApricotPlayer/issues">ApricotPlayer issue tracker</a>.</p>
+    <p>For general privacy questions, contact WeAreApricot on the public <a href="https://github.com/WeAreApricot/ApricotPlayer/issues">ApricotPlayer issue tracker</a>.</p>
   </main>
 
   <footer>
-    <p>ApricotPlayer is developed by <a href="https://github.com/Urh2006">Urh2006</a> on GitHub. <a href="./">Home</a>.</p>
+    <p>ApricotPlayer by <a href="https://github.com/WeAreApricot">WeAreApricot</a>. <a href="https://github.com/WeAreApricot/ApricotPlayer/blob/main/LICENSE">GNU GPL v3 or later</a>. <a href="./">Home</a>.</p>
   </footer>
 </body>
 </html>

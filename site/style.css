@@ -25,6 +25,7 @@
 
 body {
   margin: 0;
+  overflow-wrap: anywhere;
   background: var(--background);
   color: var(--text);
   font: 1.0625rem/1.6 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
@@ -82,6 +83,7 @@ header {
 
 nav ul {
   display: flex;
+  flex-wrap: wrap;
   gap: 1.25rem;
   margin: 0;
   padding: 0;
