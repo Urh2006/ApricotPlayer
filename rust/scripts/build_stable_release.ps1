@@ -58,7 +58,6 @@ $Executable = Join-Path $PackageDir "ApricotPlayer.exe"
 $Smoke = Start-Process -FilePath $Executable -ArgumentList "--qualification-smoke" -Wait -PassThru -WindowStyle Hidden
 if ($Smoke.ExitCode -ne 0) { throw "The qualification smoke test failed" }
 
-Copy-Item -LiteralPath (Join-Path $RepoRoot "LICENSE") -Destination (Join-Path $PackageDir "LICENSE.txt")
 Compress-Archive -LiteralPath $PackageDir -DestinationPath (Join-Path $ReleaseRoot "ApricotPlayer.zip") -CompressionLevel Optimal
 
 $Iscc = @(

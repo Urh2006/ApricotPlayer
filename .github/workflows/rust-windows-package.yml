@@ -18,9 +18,15 @@ permissions:
   contents: read
 
 jobs:
+  pool:
+    uses: ./.github/workflows/runner-pool.yml
+    permissions: {}
+
   package:
+    needs: pool
+    if: ${{ !cancelled() }}
     name: Windows package
-    runs-on: ${{ vars.USE_BLACKSMITH == 'true' && 'blacksmith-2vcpu-windows-2025' || 'windows-latest' }}
+    runs-on: ${{ needs.pool.outputs.ready == 'true' && 'blacksmith-2vcpu-windows-2025' || 'windows-latest' }}
     env:
       CARGO_TERM_COLOR: always
     steps:
@@ -153,14 +159,22 @@ jobs:
 
       - name: Verify the portable package
         shell: pwsh
+        env:
+          RELEASE_CHANNEL: ${{ inputs.release_channel }}
         run: |
           $Release = Get-ChildItem rust\local-dist\stable -Directory | Sort-Object LastWriteTime -Descending | Select-Object -First 1
           $Verify = Join-Path $env:RUNNER_TEMP "apricot-verify"
           Expand-Archive -LiteralPath (Join-Path $Release.FullName "ApricotPlayer.zip") -DestinationPath $Verify -Force
           $Exe = Join-Path $Verify "ApricotPlayer\ApricotPlayer.exe"
-          if ((Get-FileHash (Join-Path $Verify "ApricotPlayer\LICENSE.txt")).Hash -ne (Get-FileHash LICENSE).Hash) {
+          $Runtime = if ($env:RELEASE_CHANNEL -eq "beta") { "ApricotPlayer" } else { "ApricotPlayer\_internal" }
+          if ((Get-FileHash (Join-Path $Verify "$Runtime\assets\LICENSE.txt")).Hash -ne (Get-FileHash LICENSE).Hash) {
             throw "Missing or incorrect license in the portable package"
           }
+          $env:APRICOT_RELEASE_DIR = $Release.FullName
+          Push-Location rust
+          cargo test --locked -p apricot-updater --features stable-identity --test release_files -- --ignored
+          if ($LASTEXITCODE -ne 0) { throw "The updater rejected the installer or ZIP" }
+          Pop-Location
           foreach ($Check in "--qualification-smoke", "--qualification-ytdlp", "--qualification-youtube-helper", "--qualification-playback") {
             $Run = Start-Process -FilePath $Exe -ArgumentList $Check -Wait -PassThru -WindowStyle Hidden
             if ($Run.ExitCode -ne 0) { throw "$Check failed with exit code $($Run.ExitCode)" }

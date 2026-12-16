@@ -1,0 +1,26 @@
+name: Select CI runners
+
+# With a $0 blocking limit Blacksmith rejects jobs before the first step
+# when the free credit runs out. Only this read-only probe may fail.
+# An absent output selects GitHub for this run. The next run probes again,
+# so a new billing period needs no scheduled reset or billing API key.
+on:
+  workflow_call:
+    outputs:
+      ready:
+        description: Blacksmith accepted a job in this organization
+        value: ${{ jobs.probe.outputs.ready }}
+
+permissions: {}
+
+jobs:
+  probe:
+    if: vars.USE_BLACKSMITH == 'true' && github.repository_owner == 'WeAreApricot'
+    runs-on: blacksmith-2vcpu-ubuntu-2604
+    timeout-minutes: 2
+    continue-on-error: true
+    outputs:
+      ready: ${{ steps.check.outputs.ready }}
+    steps:
+      - id: check
+        run: echo "ready=true" >> "$GITHUB_OUTPUT"
