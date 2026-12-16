@@ -140,6 +140,8 @@ try {
     $AssetsDestination = Join-Path $StagingDir "assets"
     New-Item -ItemType Directory -Path $AssetsDestination -Force | Out-Null
     Copy-Item -LiteralPath $DefaultReachedSound -Destination $AssetsDestination
+    # Existing updaters allow assets, but reject new top-level ZIP entries.
+    Copy-Item -LiteralPath (Join-Path (Split-Path -Parent $RustRoot) "LICENSE") -Destination (Join-Path $AssetsDestination "LICENSE.txt")
     $MetadataDirectory = $StagingDir
     if ($Stable -and $Channel -eq "stable") {
         # Python 1.0.21 accepts only the executable and _internal in its ZIP.
