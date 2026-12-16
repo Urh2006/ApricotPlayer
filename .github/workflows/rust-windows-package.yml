@@ -4,7 +4,7 @@ name: Rust Windows package
 # rust/scripts/build_stable_release.ps1, the script of the local Windows
 # releases, and keeps them as a workflow artifact. libmpv is the build that
 # prepare_libmpv.ps1 pins, mpv.exe comes from the same release, and FFmpeg
-# and Node.js follow release.yml. It never publishes a release.
+# and Node.js use pinned downloads. It never publishes a release.
 on:
   workflow_dispatch:
     inputs:
@@ -86,27 +86,10 @@ jobs:
       - name: Download the FFmpeg win64 GPL runtime
         shell: pwsh
         run: |
-          $headers = @{
-            Authorization = "Bearer $env:GITHUB_TOKEN"
-            Accept        = "application/vnd.github+json"
-          }
-          # The build that release.yml locks, while BtbN still keeps it;
-          # otherwise their current GPL build, checked against its digest.
-          $expectedFfmpegHash = '8069a62dfec0b2f57a3f226695b94f4facf1102af517291e4bfd0e3db42df5dc'
-          try {
-            $release = Invoke-RestMethod -Uri "https://api.github.com/repos/BtbN/FFmpeg-Builds/releases/tags/autobuild-2026-07-10-13-44" -Headers $headers
-            $asset = $release.assets | Where-Object { $_.name -eq 'ffmpeg-N-125515-g35f8f4bdc0-win64-gpl.zip' } | Select-Object -First 1
-            if ($asset.digest -ne "sha256:$expectedFfmpegHash") { throw "FFmpeg release metadata digest changed" }
-          }
-          catch {
-            Write-Host "The locked FFmpeg build is gone: $($_.Exception.Message)"
-            $release = Invoke-RestMethod -Uri "https://api.github.com/repos/BtbN/FFmpeg-Builds/releases/tags/latest" -Headers $headers
-            $asset = $release.assets | Where-Object { $_.name -eq 'ffmpeg-master-latest-win64-gpl.zip' } | Select-Object -First 1
-            if (-not $asset -or $asset.digest -notmatch '^sha256:[0-9a-f]{64}$') { throw "Could not find the FFmpeg release asset" }
-            $expectedFfmpegHash = $asset.digest.Substring(7)
-          }
-          Write-Host "Downloading ffmpeg asset: $($asset.name) (sha256:$expectedFfmpegHash)"
-          Invoke-WebRequest -Uri $asset.browser_download_url -OutFile ffmpeg.zip
+          # Use a dated release. The upstream latest tag can disappear while builds rotate.
+          $ffmpegUrl = 'https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-12-16-13-58/ffmpeg-N-130073-g2a475454f8-win64-gpl.zip'
+          $expectedFfmpegHash = '6fb2f10776fca7cf66e2cd7f6a42b6a437a0f5034448cfcc249b41094b8d50fc'
+          Invoke-WebRequest -Uri $ffmpegUrl -OutFile ffmpeg.zip -MaximumRetryCount 2
           $actualFfmpegHash = (Get-FileHash -LiteralPath ffmpeg.zip -Algorithm SHA256).Hash.ToLowerInvariant()
           if ($actualFfmpegHash -ne $expectedFfmpegHash) { throw "ffmpeg SHA-256 verification failed" }
           Expand-Archive -Path ffmpeg.zip -DestinationPath ffmpeg_extracted -Force
@@ -115,8 +98,6 @@ jobs:
           New-Item -ItemType Directory -Force -Path vendor\ffmpeg | Out-Null
           Copy-Item -Path $ffmpegExe.FullName -Destination vendor\ffmpeg\ffmpeg.exe -Force
           Write-Host "ffmpeg.exe placed in vendor\ffmpeg"
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Download locked Node.js LTS runtime
         shell: pwsh
