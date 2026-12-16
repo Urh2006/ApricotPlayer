@@ -670,7 +670,7 @@ mod macos_tests {
     use super::{UpdateScriptInput, macos_update_script, shell_literal};
     use crate::release::MACOS_BETA_PACKAGE;
 
-    fn bundle(root: &Path, marker: &str) -> std::path::PathBuf {
+    fn bundle(root: &Path, marker: &str, exit_code: u8) -> std::path::PathBuf {
         let app = root.join(MACOS_BETA_PACKAGE.portable_root);
         let macos = app.join("Contents/MacOS");
         fs::create_dir_all(&macos).expect("bundle");
@@ -685,7 +685,19 @@ mod macos_tests {
             ),
         )
         .expect("plist");
-        fs::copy("/usr/bin/true", macos.join("ApricotPlayer2Beta")).expect("executable");
+        // Re-signing a copy of an Apple platform binary can leave it unable
+        // to launch. Build our own tiny native app for both smoke outcomes.
+        let source = root.join("smoke.c");
+        fs::write(&source, format!("int main(void) {{ return {exit_code}; }}")).expect("source");
+        assert!(
+            Command::new("cc")
+                .arg(&source)
+                .arg("-o")
+                .arg(macos.join("ApricotPlayer2Beta"))
+                .status()
+                .expect("compile smoke executable")
+                .success()
+        );
         assert!(
             Command::new("codesign")
                 .args(["--force", "--sign", "-"])
@@ -705,21 +717,8 @@ mod macos_tests {
     #[test]
     fn signed_but_unlaunchable_bundle_restores_previous_version() {
         let folder = tempfile::tempdir().expect("folder");
-        let installed = bundle(&folder.path().join("Applications"), "old");
-        let new = bundle(&folder.path().join("new"), "broken");
-        fs::copy(
-            "/usr/bin/false",
-            new.join("Contents/MacOS/ApricotPlayer2Beta"),
-        )
-        .expect("broken executable");
-        assert!(
-            Command::new("codesign")
-                .args(["--force", "--sign", "-"])
-                .arg(&new)
-                .status()
-                .expect("codesign")
-                .success()
-        );
+        let installed = bundle(&folder.path().join("Applications"), "old", 0);
+        let new = bundle(&folder.path().join("new"), "broken", 1);
         let zip = folder.path().join("broken.zip");
         assert!(
             Command::new("ditto")
@@ -751,6 +750,8 @@ mod macos_tests {
                 .expect("run")
                 .success()
         );
+        let events = fs::read_to_string(&log).expect("updater log");
+        assert!(events.contains("Restored the previous version"), "{events}");
         assert!(
             fs::read_to_string(installed.join("Contents/Info.plist"))
                 .expect("old bundle")
@@ -761,8 +762,8 @@ mod macos_tests {
     #[test]
     fn the_script_replaces_the_bundle_and_keeps_it_on_failure() {
         let folder = tempfile::tempdir().expect("folder");
-        let installed = bundle(&folder.path().join("Applications"), "old");
-        let new = bundle(&folder.path().join("new"), "new");
+        let installed = bundle(&folder.path().join("Applications"), "old", 0);
+        let new = bundle(&folder.path().join("new"), "new", 0);
         let zip = folder.path().join("ApricotPlayer2Beta-macos-arm64.zip");
         assert!(
             Command::new("ditto")
@@ -793,7 +794,7 @@ mod macos_tests {
         // A changed package leaves the installed version alone.
         assert!(!run(&"0".repeat(64)).success());
         assert!(plist().contains("old"));
-        assert!(run(&sha).success());
+        assert!(run(&sha).success(), "{}", fs::read_to_string(&log).unwrap());
         assert!(
             plist().contains("new"),
             "{}",
