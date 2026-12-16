@@ -20,7 +20,7 @@ permissions:
 jobs:
   package:
     name: Windows package
-    runs-on: windows-latest
+    runs-on: ${{ vars.USE_BLACKSMITH == 'true' && 'blacksmith-2vcpu-windows-2025' || 'windows-latest' }}
     env:
       CARGO_TERM_COLOR: always
     steps:
@@ -158,6 +158,9 @@ jobs:
           $Verify = Join-Path $env:RUNNER_TEMP "apricot-verify"
           Expand-Archive -LiteralPath (Join-Path $Release.FullName "ApricotPlayer.zip") -DestinationPath $Verify -Force
           $Exe = Join-Path $Verify "ApricotPlayer\ApricotPlayer.exe"
+          if ((Get-FileHash (Join-Path $Verify "ApricotPlayer\LICENSE.txt")).Hash -ne (Get-FileHash LICENSE).Hash) {
+            throw "Missing or incorrect license in the portable package"
+          }
           foreach ($Check in "--qualification-smoke", "--qualification-ytdlp", "--qualification-youtube-helper", "--qualification-playback") {
             $Run = Start-Process -FilePath $Exe -ArgumentList $Check -Wait -PassThru -WindowStyle Hidden
             if ($Run.ExitCode -ne 0) { throw "$Check failed with exit code $($Run.ExitCode)" }

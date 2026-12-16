@@ -1,7 +1,7 @@
 param(
     [Parameter(Mandatory = $true)]
     [string]$Tag,
-    [string]$Repo = "Urh2006/ApricotPlayer",
+    [string]$Repo = "WeAreApricot/ApricotPlayer",
     [string]$Target = "",
     [string]$ExecutablePath = "",
     [string[]]$AssetPaths = @(),

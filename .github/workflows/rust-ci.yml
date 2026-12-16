@@ -26,9 +26,9 @@ jobs:
       matrix:
         include:
           - name: Windows
-            os: windows-latest
+            os: ${{ vars.USE_BLACKSMITH == 'true' && 'blacksmith-2vcpu-windows-2025' || 'windows-latest' }}
           - name: macOS
-            os: macos-latest
+            os: ${{ vars.USE_BLACKSMITH == 'true' && 'blacksmith-6vcpu-macos-latest' || 'macos-latest' }}
     defaults:
       run:
         working-directory: rust

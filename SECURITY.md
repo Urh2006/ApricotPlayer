@@ -6,7 +6,7 @@ Security fixes are provided in the newest ApricotPlayer release. Beta users shou
 
 ## Reporting a vulnerability
 
-Please do not publish exploitable details in a public issue. Use [GitHub's private vulnerability reporting page](https://github.com/Urh2006/ApricotPlayer/security/advisories/new) and include:
+Please do not publish exploitable details in a public issue. Use [GitHub's private vulnerability reporting page](https://github.com/WeAreApricot/ApricotPlayer/security/advisories/new) and include:
 
 - the affected ApricotPlayer version;
 - clear reproduction steps;

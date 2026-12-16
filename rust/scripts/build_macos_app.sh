@@ -124,6 +124,7 @@ tar -xzf "$CACHE/$NODE_ARCHIVE" -C "$STAGING" "node-$NODE_VERSION-darwin-arm64/b
 mv "$STAGING/node-$NODE_VERSION-darwin-arm64/bin/node" "$MACOS/node/node"
 rm -rf "$STAGING/node-$NODE_VERSION-darwin-arm64"
 # Data lives in Resources: codesign accepts only code in Contents/MacOS.
+cp "$REPO_ROOT/LICENSE" "$APP/Contents/Resources/LICENSE.txt"
 cp "$REPO_ROOT/assets/default_reached.wav" "$APP/Contents/Resources/assets/"
 cp "$BREW_PREFIX/bin/mpv" "$MACOS/mpv/mpv"
 cp "$BREW_PREFIX/lib/libmpv.2.dylib" "$MACOS/mpv/libmpv.2.dylib"

@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>ApricotPlayer: accessible media player for Windows and macOS</title>
   <meta name="description" content="ApricotPlayer is a free, accessible media player and downloader for Windows and macOS, built for screen readers and the keyboard.">
+  <link rel="canonical" href="https://weareapricot.github.io/ApricotPlayer/">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -15,7 +16,7 @@
       <ul>
         <li><a href="./" aria-current="page">Home</a></li>
         <li><a href="privacy.html">Privacy policy</a></li>
-        <li><a href="https://github.com/Urh2006/ApricotPlayer">Source code</a></li>
+        <li><a href="https://github.com/WeAreApricot/ApricotPlayer">Source code</a></li>
       </ul>
     </nav>
   </header>
@@ -24,9 +25,17 @@
     <h1>ApricotPlayer</h1>
     <p class="lead">A free, accessible media player and downloader for Windows and macOS, built to work fully with screen readers and the keyboard.</p>
     <p>
-      <a class="button" href="https://github.com/Urh2006/ApricotPlayer/releases/latest">Download the latest release</a>
-      <a href="https://github.com/Urh2006/ApricotPlayer#readme">Read the user guide</a>
+      <a class="button" href="https://github.com/WeAreApricot/ApricotPlayer/releases/latest">Latest stable release notes</a>
+      <a href="https://github.com/WeAreApricot/ApricotPlayer#readme">Read the user guide</a>
     </p>
+
+    <h2>Choose your download</h2>
+    <ul>
+      <li><a href="https://github.com/WeAreApricot/ApricotPlayer/releases/latest/download/ApricotPlayerSetup.exe">Windows installer (EXE)</a> for a regular installation.</li>
+      <li><a href="https://github.com/WeAreApricot/ApricotPlayer/releases/latest/download/ApricotPlayer.zip">Windows portable edition (ZIP)</a> to extract and run without installation.</li>
+      <li><a href="https://github.com/WeAreApricot/ApricotPlayer/releases/latest/download/ApricotPlayer-macOS-arm64.dmg">Mac with Apple silicon (DMG)</a>. Read the <a href="https://github.com/WeAreApricot/ApricotPlayer/releases/latest">first-launch instructions</a> before opening the app.</li>
+    </ul>
+    <p>Already using ApricotPlayer? Use the update command in the app. Your settings and library stay in place. Bookmark <a href="./">this WeAreApricot page</a> for future downloads.</p>
 
     <h2>What it does</h2>
     <ul>
@@ -37,22 +46,22 @@
     </ul>
 
     <h2 id="google-drive">Sync and backups through Google Drive</h2>
-    <p>ApricotPlayer can keep your ApricotPlayer data in step across your computers and back it up, using your own Google Drive. This is optional and off until you turn it on in the app.</p>
+    <p>Starting with the 2.3 beta, ApricotPlayer can keep your profile in sync across your computers and back it up, using your own Google Drive. This is optional and off until you turn it on in the app.</p>
     <ul>
       <li>When you connect, ApricotPlayer asks Google for two limited permissions. One is a private app folder in your Drive that only ApricotPlayer can see, where the shared sync data is kept. The other is access to files that ApricotPlayer itself creates, which are your backups in a folder named <em>ApricotPlayer Backups</em>.</li>
       <li>ApricotPlayer cannot see, open or change any other file in your Google Drive.</li>
       <li>You choose what syncs: settings, favorites, history, playlists, playback positions, bookmarks, subscriptions, podcasts, the playback queue, notifications and stations. Your media files are never uploaded.</li>
       <li>Encryption is on by default. Your data is encrypted on your computer with a password and a recovery key that only you have, before it reaches Google Drive.</li>
-      <li>Your data goes only between your own computers and your own Google Drive. There is no ApricotPlayer server, and the developer never receives your data.</li>
+      <li>Sync and backup data goes directly between your computers and Google Drive. WeAreApricot does not receive a copy.</li>
     </ul>
-    <p class="note">Read the <a href="privacy.html">privacy policy</a> for the full details of what ApricotPlayer stores, what it sends to Google, and how to delete it.</p>
+    <p class="note">Read the <a href="privacy.html#google">Google Drive privacy details</a> for the full details of what ApricotPlayer stores, what it sends to Google, and how to delete it.</p>
 
     <h2>Help</h2>
-    <p>Report a problem or ask a question on the <a href="https://github.com/Urh2006/ApricotPlayer/issues">ApricotPlayer issue tracker</a>.</p>
+    <p>Report a problem or ask a question on the <a href="https://github.com/WeAreApricot/ApricotPlayer/issues">ApricotPlayer issue tracker</a>.</p>
   </main>
 
   <footer>
-    <p>ApricotPlayer is developed by <a href="https://github.com/Urh2006">Urh2006</a> on GitHub. <a href="privacy.html">Privacy policy</a>.</p>
+    <p>ApricotPlayer by <a href="https://github.com/WeAreApricot">WeAreApricot</a>. <a href="https://github.com/WeAreApricot/ApricotPlayer/blob/main/LICENSE">GNU GPL v3 or later</a>. <a href="privacy.html">Privacy policy</a>.</p>
   </footer>
 </body>
 </html>

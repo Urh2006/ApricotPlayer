@@ -441,7 +441,7 @@ mod tests {
         let target = folder.path().join("out.zip");
         let mut seen = None;
         feed.download(
-            "https://github.com/Urh2006/ApricotPlayer/releases/download/v2.0.1/ApricotPlayer2Beta.zip",
+            "https://github.com/WeAreApricot/ApricotPlayer/releases/download/v2.0.1/ApricotPlayer2Beta.zip",
             true,
             &["github.com"],
             &target,
