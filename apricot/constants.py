@@ -481,10 +481,9 @@ VIDEO_INPUT_EXTENSIONS = {f".{fmt}" for fmt in VIDEO_CONVERT_FORMATS} | {".asf",
 CONVERTER_MEDIA_EXTENSIONS = AUDIO_INPUT_EXTENSIONS | VIDEO_INPUT_EXTENSIONS
 CONVERTER_IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".bmp", ".webp", ".gif", ".tif", ".tiff"}
 LOCAL_MEDIA_EXTENSIONS.update(CONVERTER_MEDIA_EXTENSIONS)
-DEFAULT_GITHUB_OWNER = "Urh2006"
-DEFAULT_GITHUB_REPO = "ApricotPlayer"
-GITHUB_RELEASES_API_URL = f"https://api.github.com/repos/{DEFAULT_GITHUB_OWNER}/{DEFAULT_GITHUB_REPO}/releases"
-GITHUB_LATEST_RELEASE_API_URL = f"https://api.github.com/repos/{DEFAULT_GITHUB_OWNER}/{DEFAULT_GITHUB_REPO}/releases/latest"
+# The repository ID follows ApricotPlayer across GitHub owner changes.
+GITHUB_RELEASES_API_URL = "https://api.github.com/repositories/1221966598/releases"
+GITHUB_LATEST_RELEASE_API_URL = f"{GITHUB_RELEASES_API_URL}/latest"
 INSTALLER_ASSET_NAME = "ApricotPlayerSetup.exe"
 PORTABLE_ZIP_ASSET_NAME = "ApricotPlayer.zip"
 LEGACY_PORTABLE_ZIP_ASSET_NAME = "ApricotPlayerPortable.zip"

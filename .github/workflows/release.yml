@@ -14,7 +14,7 @@ on:
 jobs:
   release:
     name: Create GitHub Release
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.USE_BLACKSMITH == 'true' && 'blacksmith-2vcpu-ubuntu-2604' || 'ubuntu-latest' }}
     outputs:
       release_tag: ${{ steps.tag.outputs.name }}
     permissions:
@@ -103,7 +103,7 @@ jobs:
   build:
     name: Build Windows Installer and Portable ZIP
     needs: release
-    runs-on: windows-latest
+    runs-on: ${{ vars.USE_BLACKSMITH == 'true' && 'blacksmith-2vcpu-windows-2025' || 'windows-latest' }}
     permissions:
       contents: write
 
