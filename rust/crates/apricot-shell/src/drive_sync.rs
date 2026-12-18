@@ -61,6 +61,10 @@ const NOTIFICATION_KIND: &str = "drive_sync";
 
 /// What the sync screens need from the native window.
 pub trait DriveSyncUi {
+    /// A menu choice just closed. Apply a completed job before opening
+    /// another dialog, subject to the same view guards as the timer.
+    fn finish_pending(&mut self, sync: &mut DriveSync, catalog: &TranslationCatalog);
+
     fn form(&mut self, form: &FeatureForm) -> Option<FormValues>;
     fn choose(&mut self, dialog: &ChoiceDialog) -> Option<usize>;
     /// A warning with Yes and No, No being the default.
@@ -893,9 +897,14 @@ impl DriveSync {
         written
     }
 
-    /// Main menu Sync and backups (`open_drive_sync`).
-    pub fn open(&mut self, catalog: &TranslationCatalog, ui: &mut dyn DriveSyncUi) {
+    // Both deferred commands can run before the first timer tick after
+    // Settings closes. Apply any result held by that window before
+    // deciding whether to show setup, a busy notice or the requested UI.
+    fn prepare_menu(&mut self, catalog: &TranslationCatalog, ui: &mut dyn DriveSyncUi) -> bool {
         self.ensure_loaded();
+        if self.busy() {
+            ui.finish_pending(self, catalog);
+        }
         if self.state.is_none() {
             if self
                 .running
@@ -905,9 +914,29 @@ impl DriveSync {
                 if ui.ask_yes_no(catalog.text("drive_cancel_sign_in")) {
                     self.cancel();
                 }
-                return;
+                return false;
             }
             self.setup(catalog, ui, None);
+            return false;
+        }
+        true
+    }
+
+    /// Direct entry from the application's Sync settings section.
+    pub fn open_settings(&mut self, catalog: &TranslationCatalog, ui: &mut dyn DriveSyncUi) {
+        if !self.prepare_menu(catalog, ui) {
+            return;
+        }
+        if self.busy() {
+            ui.status(catalog.text("drive_running"));
+        } else {
+            self.settings(catalog, ui);
+        }
+    }
+
+    /// Main menu Sync and backups (`open_drive_sync`).
+    pub fn open(&mut self, catalog: &TranslationCatalog, ui: &mut dyn DriveSyncUi) {
+        if !self.prepare_menu(catalog, ui) {
             return;
         }
         let mut selected = 0;
@@ -947,6 +976,9 @@ impl DriveSync {
                 return;
             };
             selected = index;
+            if self.busy() {
+                ui.finish_pending(self, catalog);
+            }
             if matches!(index, 2..=5 | 7..=9) && self.busy() {
                 // These change what a running sync also writes: wait, so
                 // nothing typed is lost.
@@ -960,7 +992,7 @@ impl DriveSync {
                 }
                 1 => {
                     self.sync_now(catalog, ui);
-                    true
+                    false
                 }
                 2 => {
                     self.toggle_pause(catalog, ui);
@@ -1148,6 +1180,35 @@ impl DriveSync {
         }
     }
 
+    // Ask only for the chosen secret. Native secure fields then have the
+    // right accessible name from first focus on both platforms.
+    fn existing_secret(
+        catalog: &TranslationCatalog,
+        ui: &mut dyn DriveSyncUi,
+        recovery: bool,
+    ) -> Option<Zeroizing<String>> {
+        let label = catalog.text(if recovery {
+            "drive_recovery_key"
+        } else {
+            "drive_password"
+        });
+        let mut form =
+            FeatureForm::localized(catalog, label, vec![FormField::secret("secret", label, "")]);
+        catalog.text("ok").clone_into(&mut form.submit);
+        loop {
+            let values = ui.form(&form)?;
+            let secret = values
+                .get("secret")
+                .and_then(FormValue::text)
+                .unwrap_or_default();
+            let secret = if recovery { secret.trim() } else { secret };
+            if !secret.is_empty() {
+                return Some(Zeroizing::new(secret.to_owned()));
+            }
+            ui.error(&form.error_message(label));
+        }
+    }
+
     /// The first connection: device name, encryption and the first sync.
     #[allow(clippy::too_many_lines)] // One linear dialog flow.
     fn setup(
@@ -1190,10 +1251,8 @@ impl DriveSync {
                             catalog.text("drive_unlock_password").to_owned(),
                             catalog.text("drive_unlock_recovery").to_owned(),
                         ],
-                        0,
+                        usize::from(state.recovery),
                     ),
-                    FormField::secret("password", catalog.text("drive_password"), ""),
-                    FormField::secret("confirm", catalog.text("drive_password_repeat"), ""),
                     FormField::choice(
                         "first",
                         catalog.text("drive_first"),
@@ -1230,38 +1289,8 @@ impl DriveSync {
                 .get("encrypt")
                 .and_then(FormValue::checked)
                 .unwrap_or(true);
-            let recovery = values.get("unlock").and_then(FormValue::choice) == Some(1);
-            let password = values
-                .get("password")
-                .and_then(FormValue::text)
-                .unwrap_or_default();
-            let confirm = values
-                .get("confirm")
-                .and_then(FormValue::text)
-                .unwrap_or_default();
-            if state.prefs.encrypt {
-                if recovery {
-                    if password.trim().is_empty() {
-                        ui.error(catalog.text("drive_recovery_empty"));
-                        continue;
-                    }
-                } else if password.chars().count() < 8 {
-                    ui.error(catalog.text("drive_password_short"));
-                    continue;
-                } else if password != confirm {
-                    ui.error(catalog.text("drive_password_mismatch"));
-                    continue;
-                }
-                let secret = if recovery { password.trim() } else { password };
-                match engine::protect(secret) {
-                    Ok(sealed) => state.password = sealed,
-                    Err(error) => {
-                        ui.error(&error_text(catalog, error));
-                        return;
-                    }
-                }
-                state.recovery = recovery;
-            }
+            state.recovery =
+                state.prefs.encrypt && values.get("unlock").and_then(FormValue::choice) == Some(1);
             state.first = initial[values
                 .get("first")
                 .and_then(FormValue::choice)
@@ -1271,6 +1300,21 @@ impl DriveSync {
                 && !ui.ask_yes_no(catalog.text("drive_replace_warning"))
             {
                 continue;
+            }
+            if state.prefs.encrypt {
+                let secret = if state.recovery {
+                    Self::existing_secret(catalog, ui, true)
+                } else {
+                    Self::new_password(catalog, ui, catalog.text("drive_password"))
+                };
+                let Some(secret) = secret else { return };
+                match engine::protect(&secret) {
+                    Ok(sealed) => state.password = sealed,
+                    Err(error) => {
+                        ui.error(&error_text(catalog, error));
+                        return;
+                    }
+                }
             }
             break;
         }
@@ -1971,37 +2015,25 @@ impl DriveSync {
 
     /// Another device changed the password: enter it, or the recovery key.
     fn unlock(&mut self, catalog: &TranslationCatalog, ui: &mut dyn DriveSyncUi) {
-        let mut form = FeatureForm::localized(
+        let mut method_dialog = dialog(
             catalog,
-            catalog.text("drive_unlock_again"),
+            catalog.text("drive_unlock_with"),
             vec![
-                FormField::choice(
-                    "unlock",
-                    catalog.text("drive_unlock_with"),
-                    vec![
-                        catalog.text("drive_unlock_password").to_owned(),
-                        catalog.text("drive_unlock_recovery").to_owned(),
-                    ],
-                    0,
-                ),
-                FormField::secret("password", catalog.text("drive_password"), ""),
+                catalog.text("drive_unlock_password").to_owned(),
+                catalog.text("drive_unlock_recovery").to_owned(),
             ],
         );
-        catalog.text("ok").clone_into(&mut form.submit);
-        let Some(values) = ui.form(&form) else {
+        catalog
+            .text("drive_unlock_again")
+            .clone_into(&mut method_dialog.title);
+        catalog.text("ok").clone_into(&mut method_dialog.ok);
+        let Some(method) = ui.choose(&method_dialog) else {
             return;
         };
-        let recovery = values.get("unlock").and_then(FormValue::choice) == Some(1);
-        let secret = values
-            .get("password")
-            .and_then(FormValue::text)
-            .unwrap_or_default();
-        // Only a recovery key is trimmed; a password may have spaces.
-        let secret = Zeroizing::new(if recovery { secret.trim() } else { secret }.to_owned());
-        if secret.is_empty() {
-            ui.error(catalog.text("drive_recovery_empty"));
+        let recovery = method == 1;
+        let Some(secret) = Self::existing_secret(catalog, ui, recovery) else {
             return;
-        }
+        };
         let sealed = match engine::protect(&secret) {
             Ok(sealed) => sealed,
             Err(error) => {
@@ -2074,12 +2106,23 @@ impl DriveSync {
 
 /// The sync screens on the shared shell UI (macOS).
 struct ShellSyncUi<'a> {
+    shell: &'a mut crate::Shell,
     ui: &'a mut dyn crate::ShellUi,
     yes: String,
     no: String,
 }
 
 impl DriveSyncUi for ShellSyncUi<'_> {
+    fn finish_pending(&mut self, sync: &mut DriveSync, catalog: &TranslationCatalog) {
+        let busy = self.shell.sync_view_busy();
+        if let Some(report) = sync.tick(&mut self.shell.application, catalog, busy) {
+            self.shell.apply_drive_sync_report(self.ui, &report);
+            if report.prompt {
+                sync.show_pending(catalog, self);
+            }
+        }
+    }
+
     fn form(&mut self, form: &FeatureForm) -> Option<FormValues> {
         self.ui.feature_form(form)
     }
@@ -2127,6 +2170,7 @@ impl crate::Shell {
             return;
         };
         let mut dialogs = ShellSyncUi {
+            shell: self,
             ui,
             yes: catalog.text("yes").to_owned(),
             no: catalog.text("no").to_owned(),
@@ -2138,6 +2182,17 @@ impl crate::Shell {
     /// Main menu Sync and backups, `open_drive_sync`.
     pub(crate) fn show_drive_sync(&mut self, ui: &mut dyn crate::ShellUi) {
         self.with_drive_sync(ui, |sync, catalog, dialogs| sync.open(catalog, dialogs));
+    }
+
+    pub(crate) fn open_drive_sync_settings(&mut self, ui: &mut dyn crate::ShellUi) {
+        self.with_drive_sync(ui, |sync, catalog, dialogs| {
+            sync.open_settings(catalog, dialogs);
+        });
+    }
+
+    fn sync_view_busy(&self) -> bool {
+        self.settings_window.open
+            || !matches!(self.view, crate::View::MainMenu | crate::View::Player)
     }
 
     /// `drive_sync_now`.
@@ -2154,14 +2209,22 @@ impl crate::Shell {
             return;
         }
         let catalog = self.catalog();
-        let busy = self.settings_window.open
-            || !matches!(self.view, crate::View::MainMenu | crate::View::Player);
+        let busy = self.sync_view_busy();
         let Some(sync) = self.drive_sync.as_mut() else {
             return;
         };
         let Some(report) = sync.tick(&mut self.application, &catalog, busy) else {
             return;
         };
+        self.apply_drive_sync_report(ui, &report);
+        if report.prompt {
+            self.with_drive_sync(ui, |sync, catalog, dialogs| {
+                sync.show_pending(catalog, dialogs);
+            });
+        }
+    }
+
+    fn apply_drive_sync_report(&mut self, ui: &mut dyn crate::ShellUi, report: &Report) {
         if report.stations_changed() {
             self.sources.invalidate_synced_lists();
         }
@@ -2185,11 +2248,6 @@ impl crate::Shell {
         }
         if let Some(message) = &report.message {
             ui.set_status(message, report.announce);
-        }
-        if report.prompt {
-            self.with_drive_sync(ui, |sync, catalog, dialogs| {
-                sync.show_pending(catalog, dialogs);
-            });
         }
     }
 
@@ -2268,6 +2326,8 @@ mod tests {
         said: Vec<String>,
         errors: Vec<String>,
         titles: Vec<String>,
+        forms: Vec<FeatureForm>,
+        selections: Vec<usize>,
     }
 
     impl Script {
@@ -2280,7 +2340,10 @@ mod tests {
     }
 
     impl DriveSyncUi for Script {
+        fn finish_pending(&mut self, _: &mut DriveSync, _: &TranslationCatalog) {}
+
         fn form(&mut self, form: &FeatureForm) -> Option<FormValues> {
+            self.forms.push(form.clone());
             self.titles.push(form.title.clone());
             match self.steps.pop_front() {
                 Some(Step::Form(values)) => values,
@@ -2288,6 +2351,7 @@ mod tests {
             }
         }
         fn choose(&mut self, dialog: &ChoiceDialog) -> Option<usize> {
+            self.selections.push(dialog.initial);
             self.titles.push(dialog.title.clone());
             match self.steps.pop_front() {
                 Some(Step::Choose(index)) => index,
@@ -2337,6 +2401,53 @@ mod tests {
         (folder, sync)
     }
 
+    fn setup_form(unlock: usize) -> Step {
+        Step::Form(Some(values(&[
+            ("name", FormValue::Text("Desk".into())),
+            ("encrypt", FormValue::Checkbox(true)),
+            ("unlock", FormValue::Choice(unlock)),
+            ("first", FormValue::Choice(0)),
+        ])))
+    }
+
+    #[test]
+    fn recovery_has_one_named_secret_and_never_asks_to_repeat_a_password() {
+        let folder = tempfile::tempdir().unwrap();
+        let catalog = apricot_app::embedded_catalog("en");
+        let mut sync = DriveSync::new(folder.path().to_owned());
+        let mut ui = Script::new(vec![
+            setup_form(1),
+            Step::Form(Some(values(&[("secret", FormValue::Text("  ".into()))]))),
+            Step::Form(None),
+            Step::Choose(Some(1)),
+            Step::Form(None),
+        ]);
+        sync.open(&catalog, &mut ui);
+        sync.unlock(&catalog, &mut ui);
+        assert!(ui.steps.is_empty());
+        assert_eq!(
+            ui.errors,
+            [ui.forms[1].error_message(catalog.text("drive_recovery_key"))]
+        );
+        assert!(
+            !ui.forms[0]
+                .fields
+                .iter()
+                .any(|f| f.id == "password" || f.id == "confirm")
+        );
+        for form in &ui.forms[1..] {
+            assert_eq!(
+                form.fields,
+                [FormField::secret(
+                    "secret",
+                    catalog.text("drive_recovery_key"),
+                    ""
+                )]
+            );
+        }
+        assert!(!sync.busy());
+    }
+
     #[test]
     fn setup_rejects_a_short_or_repeated_password_and_cancel_saves_nothing() {
         let folder = tempfile::tempdir().unwrap();
@@ -2344,15 +2455,12 @@ mod tests {
         let mut sync = DriveSync::new(folder.path().to_owned());
         let form = |password: &str, confirm: &str| {
             Step::Form(Some(values(&[
-                ("name", FormValue::Text("Desk".into())),
-                ("encrypt", FormValue::Checkbox(true)),
-                ("unlock", FormValue::Choice(0)),
                 ("password", FormValue::Text(password.into())),
                 ("confirm", FormValue::Text(confirm.into())),
-                ("first", FormValue::Choice(0)),
             ])))
         };
         let mut ui = Script::new(vec![
+            setup_form(0),
             form("short", "short"),
             form("a long password", "another password"),
             Step::Form(None),
@@ -2379,8 +2487,6 @@ mod tests {
             ("name", FormValue::Text("Desk".into())),
             ("encrypt", FormValue::Checkbox(false)),
             ("unlock", FormValue::Choice(0)),
-            ("password", FormValue::Text(String::new())),
-            ("confirm", FormValue::Text(String::new())),
             ("first", FormValue::Choice(2)),
         ])));
         let mut ui = Script::new(vec![form, Step::YesNo(false), Step::Form(None)]);
@@ -2434,6 +2540,62 @@ mod tests {
         assert_eq!(saved.prefs.enabled, BTreeSet::from([Category::Favorites]));
         // A paused, manual device never starts a sync by itself.
         sync.schedule();
+        assert!(!sync.busy());
+    }
+
+    #[test]
+    fn sync_now_keeps_its_selection_and_does_not_start_a_second_job() {
+        let (_folder, mut sync) = connected();
+        let catalog = apricot_app::embedded_catalog("en");
+        // This fixture has no token, so the worker fails locally before
+        // making a network request. The script holds its result for us.
+        let mut ui = Script::new(vec![
+            Step::Choose(Some(1)),
+            Step::Choose(Some(1)),
+            Step::Choose(None),
+        ]);
+        sync.open(&catalog, &mut ui);
+        assert_eq!(ui.selections, [0, 1, 1]);
+        assert_eq!(
+            ui.said,
+            [catalog.text("drive_syncing"), catalog.text("drive_running")]
+        );
+        let job = sync.running.take().unwrap();
+        assert!(matches!(
+            job.receiver.recv_timeout(Duration::from_secs(5)),
+            Ok(Err(Error::Locked))
+        ));
+    }
+
+    #[test]
+    fn both_settings_commands_apply_a_result_held_while_settings_was_open() {
+        for action in ["open_drive_sync_settings", "open_drive_sync"] {
+            let (_folder, mut sync) = connected();
+            assert!(sync.connected());
+            let mut shell = crate::tests::keyboard::shell();
+            let mut ui = crate::tests::equalizer::Ui::default();
+            sync.finished = Some((Kind::Manual, Err(Error::Offline)));
+            shell.drive_sync = Some(sync);
+            shell.activate_action(&mut ui, action);
+            let sync = shell.drive_sync.as_ref().unwrap();
+            assert!(!sync.busy());
+            assert_eq!(sync.last_error, Some(Error::Offline));
+            assert_eq!(ui.announcements.len(), 1);
+        }
+    }
+
+    #[test]
+    fn settings_section_opens_preferences_directly() {
+        let (_folder, mut sync) = connected();
+        let catalog = apricot_app::embedded_catalog("en");
+        let mut ui = Script::new(vec![Step::Form(None)]);
+        sync.open_settings(&catalog, &mut ui);
+        assert_eq!(ui.titles, [catalog.text("drive_menu_settings")]);
+        let empty = tempfile::tempdir().unwrap();
+        let mut sync = DriveSync::new(empty.path().to_owned());
+        let mut ui = Script::new(vec![Step::Form(None)]);
+        sync.open_settings(&catalog, &mut ui);
+        assert_eq!(ui.titles, [catalog.text("drive_connect_title")]);
         assert!(!sync.busy());
     }
 

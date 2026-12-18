@@ -17,6 +17,7 @@ pub enum SettingsSection {
     /// Rust only (Urh, 2026-10-02): the Spotify settings, which live in
     /// `spotify/settings.json` and not in `settings.json`.
     Spotify,
+    Sync,
     Recording,
     Shortcuts,
 }
@@ -34,6 +35,7 @@ impl SettingsSection {
         Self::Cookies,
         Self::Audiovault,
         Self::Spotify,
+        Self::Sync,
         Self::Recording,
         Self::Shortcuts,
     ];
@@ -51,6 +53,7 @@ impl SettingsSection {
             Self::Cookies => "cookies",
             Self::Audiovault => "audiovault",
             Self::Spotify => "spotify",
+            Self::Sync => "sync",
             Self::Recording => "recording",
             Self::Shortcuts => "shortcuts",
         }
@@ -277,6 +280,11 @@ pub const SETTINGS_SECTIONS: &[SettingsSectionDefinition] = &[
         reset_fields: SPOTIFY,
     },
     SettingsSectionDefinition {
+        section: SettingsSection::Sync,
+        label_key: "drive_sync",
+        reset_fields: &[],
+    },
+    SettingsSectionDefinition {
         section: SettingsSection::Recording,
         label_key: "recording_section",
         reset_fields: &[],
@@ -308,7 +316,7 @@ mod tests {
 
     #[test]
     fn sections_match_python_order_and_reset_placement_count() {
-        assert_eq!(SETTINGS_SECTIONS.len(), 13);
+        assert_eq!(SETTINGS_SECTIONS.len(), 14);
         assert_eq!(SettingsSection::ALL.len(), SETTINGS_SECTIONS.len());
         assert_eq!(
             SETTINGS_SECTIONS

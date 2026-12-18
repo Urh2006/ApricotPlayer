@@ -68,6 +68,7 @@ pub enum SettingsCommand {
     OpenIntegrations,
     ConverterOptions,
     DriveSync,
+    DriveSyncSettings,
     ExportSettings,
     ImportSettings,
     ExportBookmarks,
@@ -88,6 +89,7 @@ impl SettingsCommand {
         Some(match self {
             Self::OpenIntegrations => "open_integrations",
             Self::GlobalShortcuts => "open_global_shortcuts",
+            Self::DriveSyncSettings => "open_drive_sync_settings",
             Self::DriveSync => "open_drive_sync",
             Self::ExportSettings => "settings_export",
             Self::ImportSettings => "settings_import",
@@ -394,6 +396,16 @@ impl SettingsScreenModel {
                 command: SettingsCommand::RecordingSettings,
                 label: catalog.text("recording_settings").to_owned(),
             }],
+            SettingsSection::Sync => vec![
+                SettingsControl::Command {
+                    command: SettingsCommand::DriveSyncSettings,
+                    label: catalog.text("drive_menu_settings").to_owned(),
+                },
+                SettingsControl::Command {
+                    command: SettingsCommand::DriveSync,
+                    label: catalog.text("drive_sync").to_owned(),
+                },
+            ],
             SettingsSection::Shortcuts => shortcut_controls(catalog, settings),
         };
         if selected_section == SettingsSection::General {
@@ -442,7 +454,10 @@ impl SettingsScreenModel {
                 catalog.text(definition.label_key)
             });
         let (mut controls, groups) = arrange(controls, &section_groups(selected_section), catalog);
-        if selected_section != SettingsSection::Recording {
+        if !matches!(
+            selected_section,
+            SettingsSection::Recording | SettingsSection::Sync
+        ) {
             controls.push(SettingsControl::Command {
                 command: SettingsCommand::ResetSection,
                 label: catalog
@@ -2429,7 +2444,7 @@ mod tests {
             Path::new(r"C:\Profile\settings.json"),
             SettingsSection::General,
         );
-        assert_eq!(model.sections.len(), 13);
+        assert_eq!(model.sections.len(), 14);
         assert_eq!(model.sections[0].section, SettingsSection::General);
         assert_eq!(model.sections[1].section, SettingsSection::MainMenu);
         assert_eq!(model.selected_section, SettingsSection::General);
@@ -2656,6 +2671,7 @@ mod tests {
             (SettingsSection::Audiovault, 5),
             // 2.1.3 adds two subscription checkboxes and Check now.
             (SettingsSection::Spotify, 11),
+            (SettingsSection::Sync, 2),
             // Recording has no reset button yet.
             (SettingsSection::Recording, 1),
             // Search, categories, filter, list, capture, four commands, reset.

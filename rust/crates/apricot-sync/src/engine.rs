@@ -928,6 +928,50 @@ mod tests {
     }
 
     #[test]
+    fn first_sync_merges_overlapping_histories_and_converges_on_both_devices() {
+        let drive = Fake::default();
+        let connect = |name, newer_parity: i32| {
+            let root = tempfile::tempdir().unwrap();
+            let mut state = device(name);
+            state.prefs.enabled = BTreeSet::from([Category::History]);
+            let rows: Vec<_> = (0..97)
+                .map(|i| {
+                    json!({
+                        "kind":"youtube", "title":format!("track {i}"),
+                        "url":format!("https://www.youtube.com/watch?v={i}"),
+                        "timestamp": if i % 2 == newer_parity { 200+i } else { 100+i },
+                        "action":"played"
+                    })
+                })
+                .collect();
+            fs::write(
+                root.path().join("history.json"),
+                serde_json::to_vec(&rows).unwrap(),
+            )
+            .unwrap();
+            let (state, _) = run(state, root.path(), &drive, &Job::Sync);
+            (root, state)
+        };
+        let (windows, a) = connect("Windows", 0);
+        let (mac, b) = connect("Mac", 1);
+        let (a, _) = run(a, windows.path(), &drive, &Job::Approve(b.device.clone()));
+        let (b, _) = run(b, mac.path(), &drive, &Job::Sync);
+        let (a, _) = run(a, windows.path(), &drive, &Job::Sync);
+        assert!(a.conflicts.is_empty() && b.conflicts.is_empty());
+        for root in [mac, windows] {
+            let rows: Vec<serde_json::Value> =
+                serde_json::from_slice(&fs::read(root.path().join("history.json")).unwrap())
+                    .unwrap();
+            assert_eq!(rows.len(), 97);
+            assert!(
+                rows.iter()
+                    .zip((200..297).rev())
+                    .all(|(row, time)| row["timestamp"] == time)
+            );
+        }
+    }
+
+    #[test]
     fn a_device_on_a_duplicate_state_file_joins_the_oldest_copy() {
         let root = tempfile::tempdir().unwrap();
         let root = root.path();

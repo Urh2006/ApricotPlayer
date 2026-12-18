@@ -567,7 +567,7 @@ mod tests {
         Graphics::Gdi::ClientToScreen,
         UI::WindowsAndMessaging::{
             FindWindowW, GetDlgItem, GetNextDlgTabItem, GetWindowRect, IsWindowVisible,
-            PostMessageW, SetWindowTextW, WM_NEXTDLGCTL,
+            PostMessageW, SetWindowTextW, WM_KEYDOWN,
         },
     };
 
@@ -603,6 +603,33 @@ mod tests {
 
     #[test]
     #[ignore = "opens an isolated native dialog"]
+    fn native_feature_form_recovery_key_is_named_masked_and_followed_by_ok() {
+        use windows::Win32::UI::WindowsAndMessaging::{GW_HWNDPREV, GWL_STYLE, GetWindow};
+        let catalog = apricot_app::embedded_catalog("en");
+        let label = catalog.text("drive_recovery_key").to_owned();
+        let form = FeatureForm::new(
+            "Apricot isolated recovery field",
+            vec![FormField::secret("secret", &label, "")],
+        );
+        let driver = drive(&form.title, move |window| unsafe {
+            let edit = GetDlgItem(Some(window), field_id(0)).unwrap();
+            let previous = GetWindow(edit, GW_HWNDPREV).unwrap();
+            assert_eq!(window_text(previous), label);
+            assert_ne!(
+                GetWindowLongPtrW(edit, GWL_STYLE) & isize::try_from(ES_PASSWORD).unwrap(),
+                0
+            );
+            assert_eq!(
+                GetNextDlgTabItem(window, Some(edit), false).unwrap(),
+                GetDlgItem(Some(window), 1).unwrap()
+            );
+        });
+        assert!(show(HWND::default(), &form).is_none());
+        driver.join().unwrap();
+    }
+
+    #[test]
+    #[ignore = "opens an isolated native dialog"]
     fn native_feature_form_commits_typed_controls() {
         let form = FeatureForm::new(
             "Apricot isolated typed form",
@@ -628,7 +655,9 @@ mod tests {
                 Some(WPARAM(1)),
                 None,
             );
-            SendMessageW(window, WM_COMMAND, Some(WPARAM(1)), None);
+            // Queue the command so the modal GetMessage loop also wakes
+            // when the command destroys the test window.
+            PostMessageW(Some(window), WM_COMMAND, WPARAM(1), LPARAM(0)).unwrap();
         });
         let result = show(HWND::default(), &form).expect("saved form");
         driver.join().expect("native driver");
@@ -651,7 +680,7 @@ mod tests {
                 PCWSTR(value.as_ptr()),
             )
             .unwrap();
-            SendMessageW(window, WM_COMMAND, Some(WPARAM(2)), None);
+            PostMessageW(Some(window), WM_COMMAND, WPARAM(2), LPARAM(0)).unwrap();
         });
         let mut heard = Vec::new();
         let result = show_preview(HWND::default(), &form, &mut |values| {
@@ -682,30 +711,39 @@ mod tests {
         let driver = drive(&form.title, |window| unsafe {
             let last = GetDlgItem(Some(window), field_id(23)).unwrap();
             let mut field = GetDlgItem(Some(window), field_id(0)).unwrap();
+            // Exercise the same IsDialogMessage loop as physical Tab.
             for _ in 0..23 {
+                let tab = windows::Win32::UI::Input::KeyboardAndMouse::VK_TAB;
+                PostMessageW(
+                    Some(field),
+                    WM_KEYDOWN,
+                    WPARAM(usize::from(tab.0)),
+                    LPARAM(0),
+                )
+                .unwrap();
                 field = GetNextDlgTabItem(window, Some(field), false).unwrap();
             }
             assert_eq!(field, last, "Tab reaches the last field");
-            SendMessageW(
-                window,
-                WM_NEXTDLGCTL,
-                Some(WPARAM(last.0 as usize)),
-                Some(LPARAM(1)),
-            );
             let mut area = RECT::default();
             let mut client = RECT::default();
-            let _ = GetWindowRect(last, &raw mut area);
-            let _ = GetClientRect(window, &raw mut client);
+            GetClientRect(window, &raw mut client).unwrap();
             let mut corner = windows::Win32::Foundation::POINT {
                 x: 0,
                 y: client.bottom,
             };
             let _ = ClientToScreen(window, &raw mut corner);
+            for _ in 0..100 {
+                GetWindowRect(last, &raw mut area).unwrap();
+                if area.bottom <= corner.y {
+                    break;
+                }
+                thread::sleep(Duration::from_millis(20));
+            }
             assert!(
                 area.bottom <= corner.y,
                 "focused field is scrolled into view"
             );
-            SendMessageW(window, WM_COMMAND, Some(WPARAM(2)), None);
+            PostMessageW(Some(window), WM_COMMAND, WPARAM(2), LPARAM(0)).unwrap();
         });
         assert!(show(HWND::default(), &form).is_none());
         driver.join().expect("native driver");

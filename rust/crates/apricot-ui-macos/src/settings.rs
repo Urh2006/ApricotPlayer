@@ -1452,6 +1452,7 @@ impl SettingsWindow {
             SettingsCommand::OpenIntegrations
             | SettingsCommand::GlobalShortcuts
             | SettingsCommand::DriveSync
+            | SettingsCommand::DriveSyncSettings
             | SettingsCommand::ExportSettings
             | SettingsCommand::ImportSettings
             | SettingsCommand::ExportBookmarks
