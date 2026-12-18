@@ -897,20 +897,14 @@ impl DriveSync {
         written
     }
 
-    /// Direct entry from the application's Sync settings section.
-    pub fn open_settings(&mut self, catalog: &TranslationCatalog, ui: &mut dyn DriveSyncUi) {
-        if !self.connected() {
-            self.open(catalog, ui);
-        } else if self.busy() {
-            ui.status(catalog.text("drive_running"));
-        } else {
-            self.settings(catalog, ui);
-        }
-    }
-
-    /// Main menu Sync and backups (`open_drive_sync`).
-    pub fn open(&mut self, catalog: &TranslationCatalog, ui: &mut dyn DriveSyncUi) {
+    // Both deferred commands can run before the first timer tick after
+    // Settings closes. Apply any result held by that window before
+    // deciding whether to show setup, a busy notice or the requested UI.
+    fn prepare_menu(&mut self, catalog: &TranslationCatalog, ui: &mut dyn DriveSyncUi) -> bool {
         self.ensure_loaded();
+        if self.busy() {
+            ui.finish_pending(self, catalog);
+        }
         if self.state.is_none() {
             if self
                 .running
@@ -920,9 +914,29 @@ impl DriveSync {
                 if ui.ask_yes_no(catalog.text("drive_cancel_sign_in")) {
                     self.cancel();
                 }
-                return;
+                return false;
             }
             self.setup(catalog, ui, None);
+            return false;
+        }
+        true
+    }
+
+    /// Direct entry from the application's Sync settings section.
+    pub fn open_settings(&mut self, catalog: &TranslationCatalog, ui: &mut dyn DriveSyncUi) {
+        if !self.prepare_menu(catalog, ui) {
+            return;
+        }
+        if self.busy() {
+            ui.status(catalog.text("drive_running"));
+        } else {
+            self.settings(catalog, ui);
+        }
+    }
+
+    /// Main menu Sync and backups (`open_drive_sync`).
+    pub fn open(&mut self, catalog: &TranslationCatalog, ui: &mut dyn DriveSyncUi) {
+        if !self.prepare_menu(catalog, ui) {
             return;
         }
         let mut selected = 0;
@@ -1191,7 +1205,7 @@ impl DriveSync {
             if !secret.is_empty() {
                 return Some(Zeroizing::new(secret.to_owned()));
             }
-            ui.error(catalog.text("drive_recovery_empty"));
+            ui.error(&form.error_message(label));
         }
     }
 
@@ -2001,14 +2015,19 @@ impl DriveSync {
 
     /// Another device changed the password: enter it, or the recovery key.
     fn unlock(&mut self, catalog: &TranslationCatalog, ui: &mut dyn DriveSyncUi) {
-        let Some(method) = ui.choose(&dialog(
+        let mut method_dialog = dialog(
             catalog,
             catalog.text("drive_unlock_with"),
             vec![
                 catalog.text("drive_unlock_password").to_owned(),
                 catalog.text("drive_unlock_recovery").to_owned(),
             ],
-        )) else {
+        );
+        catalog
+            .text("drive_unlock_again")
+            .clone_into(&mut method_dialog.title);
+        catalog.text("ok").clone_into(&mut method_dialog.ok);
+        let Some(method) = ui.choose(&method_dialog) else {
             return;
         };
         let recovery = method == 1;
@@ -2406,7 +2425,10 @@ mod tests {
         sync.open(&catalog, &mut ui);
         sync.unlock(&catalog, &mut ui);
         assert!(ui.steps.is_empty());
-        assert_eq!(ui.errors, [catalog.text("drive_recovery_empty")]);
+        assert_eq!(
+            ui.errors,
+            [ui.forms[1].error_message(catalog.text("drive_recovery_key"))]
+        );
         assert!(
             !ui.forms[0]
                 .fields
@@ -2546,19 +2568,20 @@ mod tests {
     }
 
     #[test]
-    fn completed_job_is_applied_between_menu_choices_in_a_safe_view() {
-        let (_folder, mut sync) = connected();
-        assert!(sync.connected());
-        let mut shell = crate::tests::keyboard::shell();
-        let mut ui = crate::tests::equalizer::Ui::default();
-        sync.finished = Some((Kind::Manual, Err(Error::Offline)));
-        shell.drive_sync = Some(sync);
-        shell.with_drive_sync(&mut ui, |sync, catalog, dialogs| {
-            dialogs.finish_pending(sync, catalog);
+    fn both_settings_commands_apply_a_result_held_while_settings_was_open() {
+        for action in ["open_drive_sync_settings", "open_drive_sync"] {
+            let (_folder, mut sync) = connected();
+            assert!(sync.connected());
+            let mut shell = crate::tests::keyboard::shell();
+            let mut ui = crate::tests::equalizer::Ui::default();
+            sync.finished = Some((Kind::Manual, Err(Error::Offline)));
+            shell.drive_sync = Some(sync);
+            shell.activate_action(&mut ui, action);
+            let sync = shell.drive_sync.as_ref().unwrap();
             assert!(!sync.busy());
             assert_eq!(sync.last_error, Some(Error::Offline));
-        });
-        assert_eq!(ui.announcements.len(), 1);
+            assert_eq!(ui.announcements.len(), 1);
+        }
     }
 
     #[test]
@@ -2568,6 +2591,12 @@ mod tests {
         let mut ui = Script::new(vec![Step::Form(None)]);
         sync.open_settings(&catalog, &mut ui);
         assert_eq!(ui.titles, [catalog.text("drive_menu_settings")]);
+        let empty = tempfile::tempdir().unwrap();
+        let mut sync = DriveSync::new(empty.path().to_owned());
+        let mut ui = Script::new(vec![Step::Form(None)]);
+        sync.open_settings(&catalog, &mut ui);
+        assert_eq!(ui.titles, [catalog.text("drive_connect_title")]);
+        assert!(!sync.busy());
     }
 
     #[test]
