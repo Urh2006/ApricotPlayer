@@ -1,3 +1,12 @@
+# v2.3.0-beta.3 - Sync settings and history
+
+## Google Drive sync and backups
+
+- Choose Sync now to start a sync and stay on that row. Open Status to check progress or press Escape to leave the menu.
+- In Settings, choose Sync and backups (Google Drive). Choose Sync settings to edit your preferences directly, or open the full menu for backups, devices and encryption. If you haven't connected yet, either command starts setup.
+- Choose how to unlock your data and confirm. If you choose a recovery key, the next dialog has a single field named Recovery key. Only passwords need to be repeated during setup.
+- With the recommended merge setting, when the same item appears in both histories, ApricotPlayer keeps the more recent event by its playback time. It still asks about conflicting deletions and ambiguous times. Your choice of conflict strategy stays the same.
+
 # v2.3.0-beta.2 - WeAreApricot and beta updates
 
 ## Project move

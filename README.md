@@ -6,7 +6,7 @@ ApricotPlayer is an accessible media player and downloader for Windows and macOS
 
 The current stable release is **2.2.2**, written in Rust with native Windows and Mac interfaces. It follows the project across the move to WeAreApricot using GitHub's permanent repository ID. Version 2.2.0 added My YouTube, where you sign in with your Google account to play your YouTube Home, subscriptions, playlists, Watch later, liked videos and history, import your YouTube subscriptions and add played videos to your YouTube history. Earlier 2.x releases added a 15-band equalizer with advanced settings, audio processing, crossfade, a sleep timer, A-B repeat and saved excerpts, subtitles read aloud, an audiobook mode, a playlist editor, file management, Radio, IPTV, recording, converter options, YouTube search suggestions, media keys, global shortcuts, Spotify playlist subscriptions, notifications for new releases of followed Spotify artists, a categorized shortcut editor and settings and bookmark backups to the Spotify and macOS support of 2.0. Its release notes describe every new command and its keys. Existing Windows users can update directly from the Python-based 1.0.21 release through the Stable update channel.
 
-**2.3 Beta 2** follows the repository move and includes optional Google Drive sync and backups, plus likes and playlist actions in My YouTube. See the [beta release notes](release-notes/v2.3.0-beta.2.md) for setup and testing limits.
+**2.3 Beta 3** adds a Sync and backups (Google Drive) section to Settings. It also improves keyboard navigation, recovery key entry and history merging. See the [beta release notes](release-notes/v2.3.0-beta.3.md) for setup and testing limits.
 
 ## Contents
 

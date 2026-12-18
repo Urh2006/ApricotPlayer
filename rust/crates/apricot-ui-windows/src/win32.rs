@@ -14651,6 +14651,7 @@ unsafe fn activate_action(window: HWND, action_id: &str) {
         "file_converter" => show_converter(window, false),
         "folder_converter" => show_converter(window, true),
         "open_drive_sync" => drive_sync::show(window),
+        "open_drive_sync_settings" => drive_sync::settings(window),
         "drive_sync_now" => drive_sync::sync_now(window),
         // Beta 17: they act only on a Spotify song (spotify::transport).
         "spotify_first_track" | "spotify_last_track" => {}

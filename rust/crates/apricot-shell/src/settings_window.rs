@@ -386,6 +386,7 @@ impl Shell {
     pub(crate) fn settings_action(&mut self, ui: &mut dyn ShellUi, action_id: &str) -> bool {
         match action_id {
             "open_settings" => self.open_settings(ui),
+            "open_drive_sync_settings" => self.open_drive_sync_settings(ui),
             "open_action_finder" => self.open_action_finder(ui),
             _ => return false,
         }

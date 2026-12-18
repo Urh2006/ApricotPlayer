@@ -73,6 +73,18 @@ fn latest<'a>(a: &'a Record, b: &'a Record) -> Option<&'a Record> {
     }
 }
 
+// History keeps one event per media item. File modification times can date
+// a whole import, so compare the actual plays. A deletion, missing time or
+// ambiguous tie still needs a decision.
+fn latest_event<'a>(a: &'a Record, b: &'a Record) -> Option<&'a Record> {
+    let time = |r: &Record| r.value.as_ref()?["timestamp"].as_f64().filter(|t| *t > 0.0);
+    match time(a)?.partial_cmp(&time(b)?)? {
+        std::cmp::Ordering::Less => Some(b),
+        std::cmp::Ordering::Greater => Some(a),
+        std::cmp::Ordering::Equal => None,
+    }
+}
+
 /// A missing baseline marks first connection of a category, including when
 /// a user enables it after initial setup. Both input snapshots are complete
 /// only for the categories present in them.
@@ -131,15 +143,11 @@ pub fn reconcile(
                 (Some(a), Some(b)) if a.value == b.value => latest(a, b),
                 (Some(a), Some(b)) if Some(a) == before => Some(b),
                 (Some(a), Some(b)) if Some(b) == before => Some(a),
-                (Some(a), Some(b)) => {
-                    if strategy == Strategy::Latest
-                        || (strategy == Strategy::Smart && category == Category::Positions)
-                    {
-                        latest(a, b)
-                    } else {
-                        None
-                    }
-                }
+                (Some(a), Some(b)) => match (strategy, category) {
+                    (Strategy::Smart, Category::History) => latest_event(a, b),
+                    (Strategy::Latest, _) | (Strategy::Smart, Category::Positions) => latest(a, b),
+                    _ => None,
+                },
                 (Some(a), None) | (None, Some(a)) => Some(a),
                 (None, None) => continue,
             };
@@ -167,6 +175,50 @@ pub fn reconcile(
 mod tests {
     use super::*;
     use serde_json::json;
+    #[test]
+    fn smart_history_uses_play_time_and_leaves_uncertain_edits_for_review() {
+        let history = Category::History;
+        let enabled = BTreeSet::from([history]);
+        let snapshot = |changed_ms, value| {
+            Snapshot::from([(
+                history,
+                Collection::from([(
+                    "track".into(),
+                    Record {
+                        changed_ms,
+                        device: "test".into(),
+                        value,
+                    },
+                )]),
+            )])
+        };
+        let old = snapshot(200, Some(json!({"timestamp": 10, "action":"played"})));
+        let new = snapshot(100, Some(json!({"timestamp": 10.5, "action":"played"})));
+        let merge = |a: &Snapshot, b: &Snapshot, strategy| {
+            reconcile(&Snapshot::new(), a, b, &enabled, Initial::Merge, strategy)
+        };
+        for (a, b) in [(&old, &new), (&new, &old)] {
+            let result = merge(a, b, Strategy::Smart);
+            assert!(result.conflicts.is_empty());
+            assert_eq!(result.local, new);
+            assert_eq!(result.remote, new);
+        }
+        assert_eq!(merge(&old, &new, Strategy::Ask).conflicts.len(), 1);
+        assert_eq!(merge(&old, &new, Strategy::Latest).local, old);
+        for value in [
+            None,
+            Some(json!({})),
+            Some(json!({"timestamp": 10.5, "action":"downloaded"})),
+        ] {
+            assert_eq!(
+                merge(&snapshot(300, value), &new, Strategy::Smart)
+                    .conflicts
+                    .len(),
+                1
+            );
+        }
+    }
+
     #[test]
     fn first_merge_deduplicates_and_preserves_disabled_data() {
         let favorites = |range: std::ops::Range<i32>, device| {
